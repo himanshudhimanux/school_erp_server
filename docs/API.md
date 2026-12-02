@@ -316,8 +316,9 @@ Permissions: `students.read` (management roles, teachers), `students.create|upda
 | POST | `/students/:id/guardians` | Link `{ guardianId }` or create `{ guardian{...} }` + `relation, isPrimary?, receivesAlerts?, canPickup?`. Max 6 per student. Needs `students.update` + `parents.update`. |
 | PATCH | `/students/:id/guardians/:guardianId` | `{ relation?, isPrimary?, receivesAlerts?, canPickup? }`. Making one parent primary demotes the other. Removing primary directly is refused (`PRIMARY_REQUIRED`). |
 | DELETE | `/students/:id/guardians/:guardianId` | Unlink. If the primary parent is removed, the next one becomes primary. |
-| POST | `/students/:id/portal-access` | `{ email? }` (defaults to the student's email). Creates or links a login with the `student` role and sends an account-setup email to new users. Needs `students.update` + `users.create`. |
-| DELETE | `/students/:id/portal-access` | Removes the `student` role (and the membership if it has no other role) |
+| POST | `/students/:id/portal-access` | `{ email?, password? }` (email defaults to the student's email). Creates or links a login with the `student` role. **No email is sent.** A new account gets the admin-set `password` (required then: 422 on `body.password`), is marked email-verified and can sign in at once; an existing account keeps its own password. Needs `students.update` + `users.create`. |
+| DELETE | `/students/:id/portal-access` | Deactivates the login: removes the `student` role (and the membership if it has no other role). Needs `students.update` + `users.update`. |
+| POST | `/students/:id/portal-password` | `{ password }`. The admin sets the student's login password (no email); all their sessions end. 400 `PORTAL_NOT_ENABLED` without a login; 409 `SHARED_ACCOUNT` if the account is also used at another school; 409 `STAFF_ACCOUNT` if the login also belongs to a staff member (use `POST /members/:id/password`). Needs `students.update` + `users.update`. |
 
 ## Parents — `/parents` 🔒🏫
 Permissions: `parents.read` (management roles, teachers for their students' parents), `parents.create|update|delete` (admin, owner).
@@ -330,8 +331,9 @@ One parent record can be linked to several students (siblings). Each student mar
 | POST | `/parents` | `{ name, phone, alternatePhone?, email?, occupation?, address?, notes?, allowDuplicate? }`. If a parent with the same phone already exists you get `409 DUPLICATE_GUARDIAN` with `details.matches`. Link the existing record instead, or resend with `allowDuplicate: true`. |
 | GET / PATCH | `/parents/:id` | Detail includes `children[]` and `portal` |
 | DELETE | `/parents/:id` | `409 GUARDIAN_IN_USE` while linked to students |
-| POST | `/parents/:id/portal-access` | `{ email? }` (defaults to the parent's email, `EMAIL_REQUIRED` if none). Adds the `parent` role. A staff member who is also a parent keeps one membership with both roles. A login can represent only one parent or student record per school (`PORTAL_ACCOUNT_IN_USE`). Needs `parents.update` + `users.create`. |
-| DELETE | `/parents/:id/portal-access` | Removes the `parent` role |
+| POST | `/parents/:id/portal-access` | `{ email?, password? }` (email defaults to the parent's email, `EMAIL_REQUIRED` if none). Adds the `parent` role. Passwords work as for students: admin-set for new accounts, no email. A staff member who is also a parent keeps one membership with both roles. A login can represent only one parent or student record per school (`PORTAL_ACCOUNT_IN_USE`). Needs `parents.update` + `users.create`. |
+| DELETE | `/parents/:id/portal-access` | Deactivates the login: removes the `parent` role. Needs `parents.update` + `users.update`. |
+| POST | `/parents/:id/portal-password` | `{ password }`. Same as the student version. Needs `parents.update` + `users.update`. |
 
 Staff members who also have a parent or student login can't be removed through `/members` (`FAMILY_MEMBERSHIP`). Revoke the portal access first.
 

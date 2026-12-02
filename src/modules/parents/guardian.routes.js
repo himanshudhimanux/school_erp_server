@@ -5,7 +5,7 @@ import { validate } from '../../middleware/validate.js';
 import { ok, created } from '../../utils/response.js';
 import { paginationQuery } from '../../utils/pagination.js';
 import { auditContext } from '../audit/audit.service.js';
-import { guardianFields, newGuardianSchema, portalSchema, idParams } from '../students/student.validators.js';
+import { guardianFields, newGuardianSchema, portalSchema, portalPasswordSchema, idParams, portalGrantedMessage } from '../students/student.validators.js';
 import { nonEmpty, search } from '../common/person.validators.js';
 import * as svc from './guardian.service.js';
 import '../students/student.guards.js';
@@ -35,8 +35,12 @@ router.delete('/:id', requirePermission('parents.delete'), byId, async (req, res
   return ok(res, null, { message: 'Parent deleted' });
 });
 
-router.post('/:id/portal-access', requirePermission('parents.update', 'users.create'), validate({ params: idParams, body: portalSchema }), async (req, res) =>
-  ok(res, await svc.grantGuardianPortal(req.tenant, req.params.id, req.body, auditContext(req)), { message: 'Portal access granted' }),
+router.post('/:id/portal-access', requirePermission('parents.update', 'users.create'), validate({ params: idParams, body: portalSchema }), async (req, res) => {
+  const result = await svc.grantGuardianPortal(req.tenant, req.params.id, req.body, auditContext(req));
+  return ok(res, result, { message: portalGrantedMessage(result) });
+});
+router.post('/:id/portal-password', requirePermission('parents.update', 'users.update'), validate({ params: idParams, body: portalPasswordSchema }), async (req, res) =>
+  ok(res, await svc.setGuardianPortalPassword(req.tenant, req.params.id, req.body.password, auditContext(req)), { message: 'Password changed. They have been signed out of all devices.' }),
 );
 router.delete('/:id/portal-access', requirePermission('parents.update', 'users.update'), byId, async (req, res) =>
   ok(res, await svc.revokeGuardianPortal(req.tenant, req.params.id, auditContext(req)), { message: 'Portal access revoked' }),

@@ -6,7 +6,7 @@ import { getSessionOr404 } from '../academics/academics.common.js';
 import { studentAccess, studentFilter, getStudentDoc } from './access.js';
 import { prepareEnrollment, writeEnrollment, decorateEnrollments } from './enrollment.service.js';
 import { prepareLinks, createLinks, listStudentGuardians, currentPlacement, assertLoginFree } from '../parents/guardian.service.js';
-import { grantFamilyRole, revokeFamilyRole, membershipUsers } from '../memberships/membership.service.js';
+import { grantFamilyRole, revokeFamilyRole, membershipUsers, setFamilyLoginPassword } from '../memberships/membership.service.js';
 import { assertWithinLimit } from '../subscriptions/subscription.service.js';
 import { nextFreeCode } from '../counters/counter.model.js';
 import { normalizePhone } from '../common/person.validators.js';
@@ -287,7 +287,7 @@ export async function deleteStudent(tenant, studentId, ctx) {
 
 /* ------------------------------ portal ------------------------------ */
 
-export async function grantStudentPortal(tenant, studentId, { email } = {}, ctx) {
+export async function grantStudentPortal(tenant, studentId, { email, password } = {}, ctx) {
   const student = await getStudentDoc(tenant, studentId);
   if (student.membershipId) throw ApiError.conflict('This student already has portal access', { code: 'PORTAL_ALREADY_ENABLED' });
   if (student.status !== 'active') throw ApiError.badRequest('Only active students can get portal access', { code: 'STUDENT_INACTIVE' });
@@ -295,11 +295,19 @@ export async function grantStudentPortal(tenant, studentId, { email } = {}, ctx)
   if (!loginEmail) throw ApiError.badRequest('Add an email address for this student first', { code: 'EMAIL_REQUIRED' });
   await assertLoginFree(tenant.schoolId, loginEmail);
 
-  const result = await grantFamilyRole(tenant, { name: fullName(student), email: loginEmail, phone: student.phone }, 'student', ctx);
+  const result = await grantFamilyRole(tenant, { name: fullName(student), email: loginEmail, phone: student.phone, password }, 'student', ctx);
   student.membershipId = result.membership._id;
   if (!student.email) student.email = loginEmail;
   await student.save();
-  return { student: await getStudent(tenant, student._id), isNewUser: result.isNewUser, emailDelivered: result.emailDelivered, emailError: result.emailError, setupEmailDelivered: result.setupEmailDelivered };
+  return { student: await getStudent(tenant, student._id), isNewUser: result.isNewUser };
+}
+
+/** The admin sets the student's login password (no email); they are signed out everywhere. */
+export async function setStudentPortalPassword(tenant, studentId, password, ctx) {
+  const student = await getStudentDoc(tenant, studentId);
+  if (!student.membershipId) throw ApiError.badRequest('This student does not have portal access', { code: 'PORTAL_NOT_ENABLED' });
+  await setFamilyLoginPassword(tenant, student.membershipId, password, ctx);
+  return getStudent(tenant, student._id);
 }
 
 export async function revokeStudentPortal(tenant, studentId, ctx) {

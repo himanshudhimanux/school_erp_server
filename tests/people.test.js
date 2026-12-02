@@ -327,19 +327,19 @@ describe('parents', () => {
 });
 
 describe('portal access', () => {
-  test('parent portal: new user gets a setup email and sees only their children', async () => {
+  test('parent portal: admin sets the password, no email, sees only their children', async () => {
     const before = devOutbox.length;
-    const r = await api('post', `/parents/${ids.rakesh}/portal-access`, T.adminA).send({});
+    const missing = await api('post', `/parents/${ids.rakesh}/portal-access`, T.adminA).send({});
+    expectStatus(missing, 422);
+    assert.equal(missing.body.error.details[0].field, 'body.password');
+    const r = await api('post', `/parents/${ids.rakesh}/portal-access`, T.adminA).send({ password: PASSWORD });
     expectStatus(r, 200);
     assert.equal(r.body.data.isNewUser, true);
     assert.equal(r.body.data.parent.portal.enabled, true);
-    assert.equal(devOutbox.length, before + 1);
-    assert.equal(devOutbox.at(-1).to, 'rakesh@family.test');
+    assert.equal(r.body.data.parent.portal.isEmailVerified, true);
+    assert.equal(devOutbox.length, before, 'no email is sent');
 
-    // Give the new account a known password and sign in.
-    const user = await User.findOne({ email: 'rakesh@family.test' }).select('+passwordHash');
-    await user.setPassword(PASSWORD);
-    await user.save();
+    const user = await User.findOne({ email: 'rakesh@family.test' });
     T.rakesh = await tokenFor('rakesh@family.test');
 
     const kids = await api('get', '/portal/children', T.rakesh);
@@ -354,6 +354,20 @@ describe('portal access', () => {
     assert.deepEqual(fam.sort(), [ids.aarav, ids.diya].sort());
   });
 
+  test('admin resets a parent password: old sessions end, new password works', async () => {
+    expectStatus(await api('post', `/parents/${ids.rakesh}/portal-password`, T.principalA).send({ password: 'Parent12345' }), 403);
+    expectStatus(await api('post', `/parents/${ids.rakesh}/portal-password`, T.adminA).send({ password: 'weak' }), 422);
+    expectStatus(await api('post', `/parents/${ids.rakesh}/portal-password`, T.adminA).send({ password: 'Parent12345' }), 200);
+    expectStatus(await api('get', '/portal/children', T.rakesh), 401);
+    expectStatus(await request(app).post('/api/v1/auth/login').send({ email: 'rakesh@family.test', password: PASSWORD }), 401);
+    const fresh = (await request(app).post('/api/v1/auth/login').send({ email: 'rakesh@family.test', password: 'Parent12345' })).body.data.accessToken;
+    expectStatus(await api('get', '/portal/children', fresh), 200);
+    assert.equal((await api('post', `/parents/${ids.meena}/portal-password`, T.adminA).send({ password: 'Parent12345' })).body.error.code, 'PORTAL_NOT_ENABLED');
+    // Back to the shared test password for later tests.
+    expectStatus(await api('post', `/parents/${ids.rakesh}/portal-password`, T.adminA).send({ password: PASSWORD }), 200);
+    T.rakesh = await tokenFor('rakesh@family.test');
+  });
+
   test('a login can only represent one family record', async () => {
     const r = await api('post', `/parents/${ids.meena}/portal-access`, T.adminA).send({ email: 'rakesh@family.test' });
     assert.equal(r.body.error.code, 'PORTAL_ACCOUNT_IN_USE');
@@ -366,6 +380,8 @@ describe('portal access', () => {
     assert.equal(r.body.data.isNewUser, false);
     const m = await Membership.findOne({ _id: M.teacher2A, schoolId: S.a._id }).lean();
     assert.deepEqual([...m.roles].sort(), ['parent', 'teacher']);
+    // A login shared with a staff member is changed from the staff screens.
+    assert.equal((await api('post', `/parents/${ids.meena}/portal-password`, T.adminA).send({ password: 'Meena12345' })).body.error.code, 'STAFF_ACCOUNT');
     // Staff member removal is refused while they hold a parent login.
     assert.equal((await api('delete', `/members/${M.teacher2A}`, T.adminA)).body.error.code, 'FAMILY_MEMBERSHIP');
     // Revoking keeps the teacher membership.
@@ -379,6 +395,12 @@ describe('portal access', () => {
     const r = await api('post', `/students/${ids.diya}/portal-access`, T.adminA).send({ email: 'diya@student.test' });
     expectStatus(r, 200);
     assert.equal(r.body.data.student.portal.enabled, true);
+    assert.equal(r.body.data.isNewUser, false, 'existing account keeps its own password');
+    T.diya = await tokenFor('diya@student.test');
+    expectStatus(await api('post', `/students/${ids.diya}/portal-password`, T.adminA).send({ password: 'Diya12345' }), 200);
+    expectStatus(await api('get', '/portal/student', T.diya), 401);
+    expectStatus(await request(app).post('/api/v1/auth/login').send({ email: 'diya@student.test', password: 'Diya12345' }), 200);
+    expectStatus(await api('post', `/students/${ids.diya}/portal-password`, T.adminA).send({ password: PASSWORD }), 200);
     T.diya = await tokenFor('diya@student.test');
     const me = await api('get', '/portal/student', T.diya);
     expectStatus(me, 200);

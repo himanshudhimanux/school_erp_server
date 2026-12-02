@@ -68,8 +68,12 @@ router.delete('/:id/guardians/:guardianId', UG, validate({ params: v.linkParams 
 );
 
 // Student portal login (also needs users.create: it creates or links a user account).
-router.post('/:id/portal-access', requirePermission('students.update', 'users.create'), validate({ params: v.idParams, body: v.portalSchema }), async (req, res) =>
-  ok(res, await svc.grantStudentPortal(req.tenant, req.params.id, req.body, auditContext(req)), { message: 'Portal access granted' }),
+router.post('/:id/portal-access', requirePermission('students.update', 'users.create'), validate({ params: v.idParams, body: v.portalSchema }), async (req, res) => {
+  const result = await svc.grantStudentPortal(req.tenant, req.params.id, req.body, auditContext(req));
+  return ok(res, result, { message: v.portalGrantedMessage(result) });
+});
+router.post('/:id/portal-password', requirePermission('students.update', 'users.update'), validate({ params: v.idParams, body: v.portalPasswordSchema }), async (req, res) =>
+  ok(res, await svc.setStudentPortalPassword(req.tenant, req.params.id, req.body.password, auditContext(req)), { message: 'Password changed. They have been signed out of all devices.' }),
 );
 router.delete('/:id/portal-access', requirePermission('students.update', 'users.update'), byId, async (req, res) =>
   ok(res, await svc.revokeStudentPortal(req.tenant, req.params.id, auditContext(req)), { message: 'Portal access revoked' }),

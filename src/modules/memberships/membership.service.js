@@ -10,10 +10,8 @@ import { assertCanGrant, loadSchoolRoles } from '../roles/role.service.js';
 import { assertCampusesBelongToSchool } from '../campuses/campus.service.js';
 import { isCampusRestricted } from '../../utils/campusScope.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { randomToken } from '../../utils/crypto.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { assertDeletable, runDeleteHooks } from '../../utils/dependencyGuards.js';
-import { welcomeToSchool } from './welcome.service.js';
 import { revokeAllSessions } from '../auth/sessionRevocation.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -325,13 +323,34 @@ export async function removeMember(tenant, memberId, ctx) {
  */
 export async function setMemberPassword(tenant, memberId, password, ctx) {
   const target = await loadTargetForChange(tenant, memberId, ctx);
-  if (!target.roles.some((r) => STAFF_ROLE_VALUES.includes(r)) && !target.customRoleIds.length) {
-    throw ApiError.badRequest('Only staff passwords can be set here', { code: 'NOT_STAFF' });
+  if (!isStaffMembership(target)) throw ApiError.badRequest('Only staff passwords can be set here', { code: 'NOT_STAFF' });
+  await resetPasswordFor(tenant, target, password, ctx);
+  return getMember(tenant.schoolId, target._id);
+}
+
+/**
+ * Sets the password of a parent or student login (the caller has already checked access to the
+ * student or parent record). A login that also belongs to a staff member is changed from the
+ * staff screens instead, where the stricter staff checks apply.
+ */
+export async function setFamilyLoginPassword(tenant, membershipId, password, ctx) {
+  const target = await Membership.findOne({ _id: membershipId, schoolId: tenant.schoolId });
+  if (!target) throw ApiError.notFound('Login not found');
+  if (String(target.userId) === String(ctx.actorId)) throw ApiError.forbidden('Change your own password from your profile', { code: 'SELF_MODIFICATION' });
+  if (isStaffMembership(target)) {
+    throw ApiError.conflict('This login also belongs to a staff member. Change it from Teachers & staff.', { code: 'STAFF_ACCOUNT' });
   }
+  await resetPasswordFor(tenant, target, password, ctx);
+}
+
+const isStaffMembership = (m) => m.roles.some((r) => STAFF_ROLE_VALUES.includes(r)) || m.customRoleIds?.length > 0;
+
+/** Shared by staff and family password resets: refuses shared accounts, sets it, ends sessions. */
+async function resetPasswordFor(tenant, target, password, ctx) {
   // Intentional cross-tenant existence check on this user's own memberships.
   const elsewhere = await Membership.exists({ userId: target.userId, schoolId: { $ne: tenant.schoolId } }).setOptions({ skipTenantCheck: true });
   const user = await User.findById(target.userId).select('+passwordHash');
-  if (!user) throw ApiError.notFound('Member not found');
+  if (!user) throw ApiError.notFound('Login not found');
   if (elsewhere || user.platformRole) {
     throw ApiError.conflict('This person also uses another school, so only they can change their password (Forgot password on the sign-in page).', { code: 'SHARED_ACCOUNT' });
   }
@@ -340,8 +359,7 @@ export async function setMemberPassword(tenant, memberId, password, ctx) {
   await user.save();
   await User.updateOne({ _id: user._id }, { $set: { failedLoginAttempts: 0, lockUntil: null } });
   const sessionsEnded = await revokeAllSessions(user._id, 'password_set_by_admin');
-  await recordAudit({ ...ctx, action: 'member.password_set', entityType: 'Membership', entityId: target._id, metadata: { userId: user._id, sessionsEnded } });
-  return getMember(tenant.schoolId, target._id);
+  await recordAudit({ ...ctx, action: 'member.password_set', entityType: 'Membership', entityId: target._id, metadata: { userId: user._id, roles: target.roles, sessionsEnded } });
 }
 
 /**
@@ -363,46 +381,42 @@ export async function assertAssignableStaff(schoolId, membershipId, { campusId }
 /**
  * Gives a parent or student portal access. Finds or creates the user by email and adds the
  * family role to their membership (a teacher who is also a parent keeps one membership with
- * both roles). New users receive an account-setup email. Family roles never occupy staff seats.
- * Existing users are emailed that they now have access.
- * Returns { membership, user, isNewUser, emailDelivered, emailError, setupEmailDelivered }.
+ * both roles). A new account gets the admin-set `password` (required then), is marked
+ * email-verified and can sign in at once; an existing account keeps its own password. No email
+ * is sent. Family roles never occupy staff seats. Returns { membership, user, isNewUser }.
  */
-export async function grantFamilyRole(tenant, { name, email, phone }, role, ctx) {
+export async function grantFamilyRole(tenant, { name, email, phone, password }, role, ctx) {
   if (!FAMILY_ROLE_VALUES.includes(role)) throw new Error(`Not a family role: ${role}`);
   let user = await User.findOne({ email });
   if (user && user.status !== 'active') throw ApiError.badRequest('This user account is disabled', { code: 'USER_DISABLED' });
 
   let isNewUser = false;
   if (!user) {
-    user = new User({ name, email, phone: phone || null });
-    await user.setPassword(randomToken(32));
+    if (!password) throw ApiError.validation([{ field: 'body.password', message: 'Set a password for the new login' }]);
+    user = new User({ name, email, phone: phone || null, emailVerifiedAt: new Date() });
+    await user.setPassword(password);
     await user.save();
     isNewUser = true;
   }
 
   let membership;
-  let roleAdded = false;
   try {
     membership = await Membership.findOne({ schoolId: tenant.schoolId, userId: user._id });
     if (membership) {
       if (!membership.roles.includes(role)) {
-        roleAdded = true;
         membership.roles.push(role);
         await membership.save();
       }
     } else {
       membership = await Membership.create({ schoolId: tenant.schoolId, userId: user._id, roles: [role], status: 'active', invitedBy: ctx.actorId });
-      roleAdded = true;
     }
   } catch (err) {
     if (isNewUser) await User.deleteOne({ _id: user._id });
     throw err;
   }
 
-  // Only when the role is new to them (re-enabling an existing login sends nothing).
-  const welcome = isNewUser || roleAdded ? await welcomeToSchool(user, tenant.school.name, { isNew: isNewUser, role }) : { emailDelivered: null, emailError: null, setupEmailDelivered: null };
   await recordAudit({ ...ctx, action: 'member.family_role_granted', entityType: 'Membership', entityId: membership._id, metadata: { userId: user._id, email: user.email, role, newUser: isNewUser } });
-  return { membership, user, isNewUser, ...welcome };
+  return { membership, user, isNewUser };
 }
 
 /** Removes a family role; the membership is deleted when no other role remains. */

@@ -2,7 +2,7 @@ import { Guardian, StudentGuardian, MAX_GUARDIANS_PER_STUDENT } from './guardian
 import { Student, Enrollment, fullName } from '../students/student.model.js';
 import { AcademicSession, SchoolClass, Section } from '../academics/academics.models.js';
 import { studentAccess, studentFilter, getStudentDoc } from '../students/access.js';
-import { grantFamilyRole, revokeFamilyRole, membershipUsers } from '../memberships/membership.service.js';
+import { grantFamilyRole, revokeFamilyRole, membershipUsers, setFamilyLoginPassword } from '../memberships/membership.service.js';
 import { normalizePhone } from '../common/person.validators.js';
 import { escapeRegex } from '../common/person.schema.js';
 import { User } from '../users/user.model.js';
@@ -119,9 +119,13 @@ export async function listGuardians(tenant, { page, limit, search, hasPortal }) 
     Guardian.find(filter).sort({ name: 1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     Guardian.countDocuments(filter),
   ]);
-  const children = await childrenByGuardian(tenant.schoolId, rows.map((g) => g._id));
+  const [children, logins] = await Promise.all([childrenByGuardian(tenant.schoolId, rows.map((g) => g._id)), membershipUsers(tenant.schoolId, rows.map((g) => g.membershipId))]);
+  const loginOf = (g) => {
+    const u = g.membershipId && logins.get(String(g.membershipId));
+    return u && { email: u.email, lastLoginAt: u.lastLoginAt, isEmailVerified: u.isEmailVerified };
+  };
   return {
-    items: rows.map((g) => ({ ...publicGuardian(g), children: children.get(String(g._id)) || [] })),
+    items: rows.map((g) => ({ ...publicGuardian(g, loginOf(g)), children: children.get(String(g._id)) || [] })),
     meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -310,18 +314,26 @@ export async function unlinkGuardian(tenant, studentId, guardianId, ctx) {
 /* ------------------------------ portal access ------------------------------ */
 
 /** Gives a guardian parent-portal access using their email (or one supplied now). */
-export async function grantGuardianPortal(tenant, guardianId, { email } = {}, ctx) {
+export async function grantGuardianPortal(tenant, guardianId, { email, password } = {}, ctx) {
   const g = await getGuardianDoc(tenant, guardianId);
   if (g.membershipId) throw ApiError.conflict('This parent already has portal access', { code: 'PORTAL_ALREADY_ENABLED' });
   const loginEmail = email || g.email;
   if (!loginEmail) throw ApiError.badRequest('Add an email address for this parent first', { code: 'EMAIL_REQUIRED' });
   await assertLoginFree(tenant.schoolId, loginEmail);
 
-  const result = await grantFamilyRole(tenant, { name: g.name, email: loginEmail, phone: g.phone }, 'parent', ctx);
+  const result = await grantFamilyRole(tenant, { name: g.name, email: loginEmail, phone: g.phone, password }, 'parent', ctx);
   g.membershipId = result.membership._id;
   if (!g.email) g.email = loginEmail;
   await g.save();
-  return { parent: await getGuardian(tenant, g._id), isNewUser: result.isNewUser, emailDelivered: result.emailDelivered, emailError: result.emailError, setupEmailDelivered: result.setupEmailDelivered };
+  return { parent: await getGuardian(tenant, g._id), isNewUser: result.isNewUser };
+}
+
+/** The admin sets the parent's login password (no email); they are signed out everywhere. */
+export async function setGuardianPortalPassword(tenant, guardianId, password, ctx) {
+  const g = await getGuardianDoc(tenant, guardianId);
+  if (!g.membershipId) throw ApiError.badRequest('This parent does not have portal access', { code: 'PORTAL_NOT_ENABLED' });
+  await setFamilyLoginPassword(tenant, g.membershipId, password, ctx);
+  return getGuardian(tenant, g._id);
 }
 
 export async function revokeGuardianPortal(tenant, guardianId, ctx) {

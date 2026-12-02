@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { objectId, email } from '../auth/auth.validators.js';
+import { objectId, email, password } from '../auth/auth.validators.js';
 import { paginationQuery } from '../../utils/pagination.js';
 import { dateOnly } from '../../utils/dates.js';
 import { addressSchema, optionalText, personName, phone, optionalEmail, gender, bloodGroup, nonEmpty, search } from '../common/person.validators.js';
@@ -118,7 +118,10 @@ export const promoteSchema = z
   .strict()
   .refine((d) => d.fromSectionId !== d.toSectionId, { message: 'Choose a different target section', path: ['toSectionId'] });
 
-export const portalSchema = z.object({ email: email.optional() }).strict();
+// password: set by the admin, required when the email has no account yet (no email is sent).
+export const portalSchema = z.object({ email: email.optional(), password: password.optional() }).strict();
+export const portalPasswordSchema = z.object({ password }).strict();
+export const portalGrantedMessage = (r) => (r.isNewUser ? 'Portal access granted. They can sign in with the password you set.' : 'Portal access granted. This email already had an account, so they sign in with their existing password.');
 
 export const idParams = z.object({ id: objectId });
 export const linkParams = z.object({ id: objectId, guardianId: objectId });

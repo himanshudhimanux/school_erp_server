@@ -244,6 +244,9 @@ const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 export async function issueCertificate(tenant, body, ctx) {
   const schoolId = tenant.schoolId;
   const { type } = body;
+  if (!tenant.permissions.has('certificates.issue') && !(type === 'no_dues' && tenant.permissions.has('certificates.no_dues'))) {
+    throw ApiError.forbidden('You can only issue No Dues certificates', { code: 'PERMISSION_DENIED', details: { missing: ['certificates.issue'] } });
+  }
   // A TC also marks the student as left, so it needs the right to change student records.
   if (type === 'transfer' && !tenant.permissions.has('students.update')) {
     throw ApiError.forbidden('Issuing a TC also marks the student as left, which needs permission to update students', { code: 'FORBIDDEN' });

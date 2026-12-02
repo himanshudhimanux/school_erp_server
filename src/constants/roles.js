@@ -48,7 +48,7 @@ const ROLE_PERMISSION_SPEC = {
   ],
   accountant: [
     'school.read', 'campuses.read', 'academics.read', 'calendar.read', 'students.read', 'parents.read',
-    'fees.*', 'reports.read', 'communication.read', 'communication.send', 'hr.read', 'hr.payroll', 'hr.self', 'inventory.*', 'library.read', 'certificates.read',
+    'fees.*', 'reports.read', 'communication.read', 'communication.send', 'hr.read', 'hr.payroll', 'hr.self', 'inventory.*', 'library.read', 'certificates.read', 'certificates.no_dues',
   ],
   teacher: [
     'school.read', 'academics.read', 'calendar.read', 'students.read', 'parents.read', 'attendance.read', 'attendance.mark',

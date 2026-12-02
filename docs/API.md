@@ -711,7 +711,8 @@ Transfer Certificate (TC), Character certificate and No Dues certificate. Staff 
 
 Permissions:
 - `certificates.read`: admin, principal, accountant.
-- `certificates.issue`, `certificates.cancel`: admin, principal.
+- `certificates.issue` (all types), `certificates.cancel`: admin, principal.
+- `certificates.no_dues`: No Dues certificates only. Accountant, plus admin and principal.
 - Issuing a TC also needs `students.update`, because it marks the student as left (403 otherwise).
 
 Rules:

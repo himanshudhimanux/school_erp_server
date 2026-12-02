@@ -99,7 +99,11 @@ describe('certificates', () => {
     expectStatus(await api('get', '/certificates', T.teacher), 403);
     expectStatus(await api('get', '/certificates', T.parent), 403);
     expectStatus(await api('get', '/certificates', T.accountant), 200);
-    expectStatus(await api('post', '/certificates', T.accountant).send({ type: 'character', studentId: ids.sita, conduct: 'Good' }), 403);
+    const denied = await api('post', '/certificates', T.accountant).send({ type: 'character', studentId: ids.sita, conduct: 'Good' });
+    expectStatus(denied, 403);
+    assert.equal(denied.body.error.code, 'PERMISSION_DENIED');
+    expectStatus(await api('post', '/certificates', T.accountant).send({ type: 'transfer', studentId: ids.sita, leavingDate: ymd(today), reason: 'Moving away', conduct: 'Good' }), 403);
+    expectStatus(await api('post', '/certificates', T.teacher).send({ type: 'no_dues', studentId: ids.sita }), 403);
     expectStatus(await api('get', `/certificates/students/${ids.ravi}/draft`, T.ownerB), 404);
   });
 
@@ -115,7 +119,7 @@ describe('certificates', () => {
     assert.equal(fine.body.error.code, 'DUES_PENDING', 'an unpaid library fine still blocks');
     await BookIssue.updateOne({ schoolId: S.a._id, _id: ids.loan }, { fineStatus: 'waived' });
 
-    const r = await api('post', '/certificates', T.admin).send({ type: 'no_dues', studentId: ids.ravi, purpose: 'Board exam registration' });
+    const r = await api('post', '/certificates', T.accountant).send({ type: 'no_dues', studentId: ids.ravi, purpose: 'Board exam registration' });
     expectStatus(r, 201);
     const c = r.body.data;
     assert.equal(c.certificateNo, 'ND-0001');

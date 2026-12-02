@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requirePermission } from '../../middleware/authorize.js';
+import { requirePermission, requireAnyPermission } from '../../middleware/authorize.js';
 import { validate } from '../../middleware/validate.js';
 import { ok, created } from '../../utils/response.js';
 import { paginationQuery } from '../../utils/pagination.js';
@@ -61,7 +61,8 @@ router.get(
   },
 );
 router.get('/students/:id/draft', requirePermission('certificates.read'), validate({ params: id }), async (req, res) => ok(res, await svc.certificateDraft(req.tenant, req.params.id)));
-router.post('/', requirePermission('certificates.issue'), validate({ body: issueSchema }), async (req, res) => created(res, await svc.issueCertificate(req.tenant, req.body, auditContext(req)), 'Certificate issued'));
+// certificates.no_dues may issue No Dues only; the service checks the type.
+router.post('/', requireAnyPermission('certificates.issue', 'certificates.no_dues'), validate({ body: issueSchema }), async (req, res) => created(res, await svc.issueCertificate(req.tenant, req.body, auditContext(req)), 'Certificate issued'));
 router.get('/:id', requirePermission('certificates.read'), validate({ params: id }), async (req, res) => ok(res, await svc.getCertificate(req.tenant, req.params.id)));
 router.post('/:id/cancel', requirePermission('certificates.cancel'), validate({ params: id, body: z.object({ reason: z.string().trim().min(3).max(300) }).strict() }), async (req, res) =>
   ok(res, await svc.cancelCertificate(req.tenant, req.params.id, req.body, auditContext(req)), { message: 'Certificate cancelled' }),

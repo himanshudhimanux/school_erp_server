@@ -25,8 +25,8 @@ const MODULE_ACTIONS = {
   hr: ['read', 'update', 'payroll', 'self'],
   inventory: ['read', 'create', 'update', 'delete'],
   hostel: ['read', 'create', 'update', 'delete'],
-  // Transfer, character and no-dues certificates.
-  certificates: ['read', 'issue', 'cancel'],
+  // Transfer, character and no-dues certificates. `no_dues` issues No Dues certificates only.
+  certificates: ['read', 'issue', 'no_dues', 'cancel'],
   settings: ['read', 'update'],
   subscription: ['read', 'update'],
   audit: ['read'],

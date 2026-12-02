@@ -16,6 +16,7 @@ import { listUserSchools, resolveMembership, tenantSummary } from '../membership
 import { recordAudit } from '../audit/audit.service.js';
 import { sendPasswordResetEmail, sendVerificationEmail, sendSafely } from '../../services/mail.service.js';
 import { logger } from '../../utils/logger.js';
+import { revokeSession, revokeAllSessions } from './sessionRevocation.js';
 
 let dummyHashPromise;
 const dummyHash = () => (dummyHashPromise ??= bcrypt.hash('timing-equalizer-password', env.BCRYPT_ROUNDS));
@@ -101,21 +102,6 @@ export async function selectSchool(auth, schoolId, meta) {
   };
 }
 
-async function revokeSession(sessionId, reason) {
-  await Session.updateOne({ _id: sessionId, revokedAt: null }, { $set: { revokedAt: new Date(), revokeReason: reason } });
-  await RefreshToken.deleteMany({ sessionId, usedAt: null });
-}
-
-async function revokeAllSessions(userId, reason, { exceptSessionId } = {}) {
-  const filter = { userId, revokedAt: null };
-  if (exceptSessionId) filter._id = { $ne: exceptSessionId };
-  const sessions = await Session.find(filter).select('_id').lean();
-  const ids = sessions.map((s) => s._id);
-  if (!ids.length) return 0;
-  await Session.updateMany({ _id: { $in: ids } }, { $set: { revokedAt: new Date(), revokeReason: reason } });
-  await RefreshToken.deleteMany({ sessionId: { $in: ids }, usedAt: null });
-  return ids.length;
-}
 
 export async function refresh(token, meta) {
   if (!token) throw ApiError.unauthorized('Refresh token missing', { code: 'REFRESH_TOKEN_MISSING' });

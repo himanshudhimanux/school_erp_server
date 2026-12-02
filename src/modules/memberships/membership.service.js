@@ -14,6 +14,7 @@ import { randomToken } from '../../utils/crypto.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { assertDeletable, runDeleteHooks } from '../../utils/dependencyGuards.js';
 import { welcomeToSchool } from './welcome.service.js';
+import { revokeAllSessions } from '../auth/sessionRevocation.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const OWNER = SCHOOL_ROLES.SCHOOL_OWNER;
@@ -180,8 +181,9 @@ async function assertAnotherActiveOwner(schoolId, excludingMembershipId) {
 /* ----------------------------- mutations ----------------------------- */
 
 /**
- * Adds a staff member. Existing users (matched by email) get a membership; new users are
- * created without a usable password and receive an account-setup email.
+ * Adds a staff member. The admin sets a new account's password, and the account can sign in
+ * at once (no setup or verification email). Existing users (matched by email, e.g. staff of
+ * another school) only get a membership and keep their own password. No email is sent.
  * Parent/student memberships are created by the student & parent modules, not here.
  */
 export async function addMember(tenant, data, ctx) {
@@ -204,8 +206,10 @@ export async function addMember(tenant, data, ctx) {
 
   let isNewUser = false;
   if (!user) {
-    user = new User({ name: data.name, email: data.email, phone: data.phone || null });
-    await user.setPassword(randomToken(32)); // unusable until the person sets their own
+    if (!data.password) throw ApiError.validation([{ field: 'body.password', message: 'Set a password for the new account' }]);
+    // Created by the school admin: ready to sign in, no setup or verification email.
+    user = new User({ name: data.name, email: data.email, phone: data.phone || null, emailVerifiedAt: new Date() });
+    await user.setPassword(data.password);
     await user.save();
     isNewUser = true;
   }
@@ -226,8 +230,6 @@ export async function addMember(tenant, data, ctx) {
     throw err;
   }
 
-  const email = await welcomeToSchool(user, tenant.school.name, { isNew: isNewUser, role: roles.includes(OWNER) ? OWNER : 'staff' });
-
   await recordAudit({
     ...ctx,
     action: 'member.added',
@@ -236,7 +238,7 @@ export async function addMember(tenant, data, ctx) {
     metadata: { userId: user._id, email: user.email, roles, customRoleIds: membership.customRoleIds, campusIds, newUser: isNewUser },
   });
 
-  return { member: await getMember(tenant.schoolId, membership._id), isNewUser, ...email };
+  return { member: await getMember(tenant.schoolId, membership._id), isNewUser };
 }
 
 async function loadTargetForChange(tenant, memberId, ctx) {
@@ -314,6 +316,32 @@ export async function removeMember(tenant, memberId, ctx) {
   await Membership.deleteOne({ _id: target._id, schoolId: tenant.schoolId });
   await runDeleteHooks('member', tenant.schoolId, target._id); // e.g. staff profile cleanup
   await recordAudit({ ...ctx, action: 'member.removed', entityType: 'Membership', entityId: target._id, metadata: { userId: target.userId, roles: target.roles } });
+}
+
+/**
+ * Sets a staff member's password on the admin's behalf and signs them out everywhere. Only for
+ * accounts used by this school alone: someone who also belongs to another school (or a platform
+ * account) keeps control of their own password.
+ */
+export async function setMemberPassword(tenant, memberId, password, ctx) {
+  const target = await loadTargetForChange(tenant, memberId, ctx);
+  if (!target.roles.some((r) => STAFF_ROLE_VALUES.includes(r)) && !target.customRoleIds.length) {
+    throw ApiError.badRequest('Only staff passwords can be set here', { code: 'NOT_STAFF' });
+  }
+  // Intentional cross-tenant existence check on this user's own memberships.
+  const elsewhere = await Membership.exists({ userId: target.userId, schoolId: { $ne: tenant.schoolId } }).setOptions({ skipTenantCheck: true });
+  const user = await User.findById(target.userId).select('+passwordHash');
+  if (!user) throw ApiError.notFound('Member not found');
+  if (elsewhere || user.platformRole) {
+    throw ApiError.conflict('This person also uses another school, so only they can change their password (Forgot password on the sign-in page).', { code: 'SHARED_ACCOUNT' });
+  }
+  await user.setPassword(password);
+  if (!user.emailVerifiedAt) user.emailVerifiedAt = new Date();
+  await user.save();
+  await User.updateOne({ _id: user._id }, { $set: { failedLoginAttempts: 0, lockUntil: null } });
+  const sessionsEnded = await revokeAllSessions(user._id, 'password_set_by_admin');
+  await recordAudit({ ...ctx, action: 'member.password_set', entityType: 'Membership', entityId: target._id, metadata: { userId: user._id, sessionsEnded } });
+  return getMember(tenant.schoolId, target._id);
 }
 
 /**

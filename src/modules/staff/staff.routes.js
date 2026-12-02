@@ -6,7 +6,7 @@ import { ok, created } from '../../utils/response.js';
 import { paginationQuery } from '../../utils/pagination.js';
 import { dateOnly } from '../../utils/dates.js';
 import { STAFF_ROLE_VALUES } from '../../constants/roles.js';
-import { objectId, email } from '../auth/auth.validators.js';
+import { objectId, email, password } from '../auth/auth.validators.js';
 import { auditContext } from '../audit/audit.service.js';
 import { MEMBERSHIP_STATUSES } from '../memberships/membership.model.js';
 import { addressSchema, optionalText, phone, gender, nonEmpty, search } from '../common/person.validators.js';
@@ -43,6 +43,7 @@ const createSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
     email,
+    password: password.optional(), // required when the email has no account yet
     phone: phone.optional(),
     roles: z.array(z.enum(STAFF_ROLE_VALUES)).max(6).default([]),
     customRoleIds: z.array(objectId).max(10).default([]),
@@ -70,7 +71,7 @@ router.get('/options', requirePermission('staff.read'), async (req, res) => ok(r
 // Creating staff also creates a login and assigns roles, so it needs users.create as well.
 router.post('/', requirePermission('staff.create', 'users.create'), validate({ body: createSchema }), async (req, res) => {
   const result = await svc.createStaff(req.tenant, req.body, auditContext(req));
-  return created(res, result, result.isNewUser ? 'Staff member added and invited by email' : 'Staff member added');
+  return created(res, result, result.isNewUser ? 'Staff member added. They can sign in with the password you set.' : 'Staff member added. They sign in with their existing account.');
 });
 router.get('/:memberId', requirePermission('staff.read'), validate({ params }), async (req, res) => ok(res, await svc.getStaff(req.tenant, req.params.memberId)));
 router.put('/:memberId/profile', requirePermission('staff.update'), validate({ params, body: nonEmpty(profileSchema) }), async (req, res) =>

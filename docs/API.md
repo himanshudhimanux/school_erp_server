@@ -177,9 +177,10 @@ Campus restriction: a membership with an empty `campusIds` list can access every
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/members` | `users.read` | Query `page, limit, role, customRoleId, campusId, status, search` |
-| POST | `/members` | `users.create` | `{ name, email, phone?, roles[] (staff roles), customRoleIds[], campusIds[] }`. Existing users (matched by email) get a membership, are not renamed, and are emailed that they now have access (they sign in with their existing password). New users get an account-setup email (72 h link to `/reset-password?token=…&setup=1`). `data.emailDelivered` says whether the email was sent and `data.emailError` why not (`EMAIL_NOT_CONFIGURED` or the provider's error); a failed email never fails the request. `data.setupEmailDelivered` is the same for new users and `null` for existing ones. School onboarding and family logins behave the same way. Subject to `maxUsers`. |
+| POST | `/members` | `users.create` | `{ name, email, password?, phone?, roles[] (staff roles), customRoleIds[], campusIds[] }`. **No email is sent.** A new user is created with the admin-set `password` (required for new emails, 422 on `body.password` otherwise; 8+ characters with a letter and a number), marked email-verified, and can sign in at once. Existing users (matched by email) only get a membership: they are not renamed and keep their own password (`password` is ignored). `data.isNewUser` tells which happened. Subject to `maxUsers`. |
 | GET | `/members/:memberId` | `users.read` | |
-| PATCH | `/members/:memberId` | `users.update` | `{ roles?, customRoleIds?, campusIds?, status? (active\|suspended) }` |
+| PATCH | `/members/:memberId` | `users.update` | `{ roles?, customRoleIds?, campusIds?, status? (active|suspended) }`. `suspended` deactivates the login for this school immediately; `active` restores it. |
+| POST | `/members/:memberId/password` | `users.update` | `{ password }`. The admin sets a staff member's password (no email); all their sessions end. Same guards as PATCH (not yourself `SELF_MODIFICATION`, owners only by an owner `OWNER_REQUIRED`, no one more privileged). Refused with 409 `SHARED_ACCOUNT` when the account is also used at another school or is a platform account; they change it themselves. Family-only members: 400 `NOT_STAFF`. Audited as `member.password_set`. |
 | DELETE | `/members/:memberId` | `users.delete` | Removes the membership (the user account remains) |
 
 Member item: `{ id, roles, customRoleIds, campusIds, status, createdAt, user: { id, name, email, phone, status, isEmailVerified, lastLoginAt } }`
@@ -372,7 +373,7 @@ Staff are members with a staff role or a custom role. Login, roles and campus ac
 |---|---|---|
 | GET | `/staff` | Query `page, limit, search (name, email, phone, employee code, designation), role?, department?, employmentStatus? (active\|on_leave\|exited), status? (membership), campusId?`. Rows: `{ id (membership id), user{...}, roles, roleLabels, customRoleIds, campusIds, status, profile \| null }`. Campus-restricted callers see staff at their campuses plus staff with no campus restriction. |
 | GET | `/staff/options` | `{ departments[], designations[] }` in use |
-| POST | `/staff` | `{ name, email, phone?, roles[], customRoleIds[], campusIds[], profile{...} }`. Adds the member (new users get a setup email) and creates the employee record in one call. `employeeCode` is generated (`EMP0001`) when not given. If the record can't be saved, the new member is removed again. |
+| POST | `/staff` | `{ name, email, password?, phone?, roles[], customRoleIds[], campusIds[], profile{...} }`. Needs `staff.create` + `users.create`. Adds the member like `POST /members` (admin-set password, no email) and creates the employee record in one call. `employeeCode` is generated (`EMP0001`) when not given. If the record can't be saved, the new member is removed again. |
 | GET | `/staff/:memberId` | Member, `profile`, and `teaching{ session, classTeacherOf[], subjects[] }` for the current session (`null` without one) |
 | PUT | `/staff/:memberId/profile` | Create or update the employee record. Setting `employmentStatus: exited` records `exitDate` (today unless given). It does not remove access: suspend the member through `/members` for that. |
 

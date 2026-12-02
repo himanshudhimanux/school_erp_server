@@ -491,12 +491,15 @@ describe('staff', () => {
     const r = await api('post', '/staff', T.adminA).send({
       name: 'Neha Kapoor',
       email: 'neha@ppl-a.test',
+      password: 'Neha12345',
       roles: ['teacher'],
       profile: { department: 'Science', designation: 'PGT Physics', joiningDate: '2024-06-01', employmentType: 'full_time' },
     });
     expectStatus(r, 201);
     assert.equal(r.body.data.isNewUser, true);
     assert.equal(r.body.data.staff.profile.employeeCode, 'EMP0001');
+    assert.equal(r.body.data.staff.user.isEmailVerified, true);
+    assert.equal((await request(app).post('/api/v1/auth/login').send({ email: 'neha@ppl-a.test', password: 'Neha12345' })).status, 200, 'signs in with the admin-set password');
     ids.neha = r.body.data.staff.id;
 
     const dup = await api('post', '/staff', T.adminA).send({ name: 'Dup Code', email: 'dup@ppl-a.test', roles: ['staff'], profile: { employeeCode: 'EMP0001' } });
@@ -530,7 +533,7 @@ describe('staff', () => {
     expectStatus(await api('put', `/staff/${M.teacherA}/profile`, T.principalA).send({ department: 'X' }), 403);
     expectStatus(await api('get', `/staff/${M.teacherA}`, T.ownerB), 404);
     // East admin sees unrestricted staff but not staff limited to another campus.
-    const mainOnly = await api('post', '/staff', T.adminA).send({ name: 'Main Clerk', email: 'clerk@ppl-a.test', roles: ['staff'], campusIds: [ids.mainA] });
+    const mainOnly = await api('post', '/staff', T.adminA).send({ name: 'Main Clerk', email: 'clerk@ppl-a.test', password: 'Clerk12345', roles: ['staff'], campusIds: [ids.mainA] });
     expectStatus(mainOnly, 201);
     expectStatus(await api('get', `/staff/${mainOnly.body.data.staff.id}`, T.eastAdminA), 404);
   });

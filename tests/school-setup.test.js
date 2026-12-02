@@ -12,7 +12,6 @@ const T = {}; // tokens
 
 const bearer = (t) => ({ Authorization: `Bearer ${t}` });
 const tokenFor = async (email, password = PASSWORD) => (await request(app).post('/api/v1/auth/login').send({ email, password })).body.data.accessToken;
-const lastMailToken = (to) => [...devOutbox].reverse().find((m) => m.to === to)?.text.match(/token=([A-Za-z0-9_-]+)/)?.[1];
 const api = (method, path, token) => request(app)[method](`/api/v1${path}`).set(bearer(token));
 
 before(async () => {
@@ -200,16 +199,40 @@ describe('custom roles', () => {
 describe('member management', () => {
   let newMemberId;
 
-  test('add a new staff member: setup email, set password, log in', async () => {
-    const r = await api('post', '/members', T.adminA).send({ name: 'Neha Accountant', email: 'neha@setup-a.test', roles: ['accountant'] });
+  test('add a new staff member with an admin-set password: no email, signs in at once', async () => {
+    const missing = await api('post', '/members', T.adminA).send({ name: 'Neha Accountant', email: 'neha@setup-a.test', roles: ['accountant'] });
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error.details[0].field, 'body.password');
+    assert.equal((await api('post', '/members', T.adminA).send({ name: 'Neha Accountant', email: 'neha@setup-a.test', password: 'short', roles: ['accountant'] })).status, 422);
+
+    const r = await api('post', '/members', T.adminA).send({ name: 'Neha Accountant', email: 'neha@setup-a.test', password: 'Start12345', roles: ['accountant'] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.isNewUser, true);
+    assert.equal(r.body.data.member.user.isEmailVerified, true);
+    assert.equal(r.body.data.emailDelivered, undefined);
+    assert.ok(!devOutbox.some((m) => m.to === 'neha@setup-a.test'), 'no email is sent');
     newMemberId = r.body.data.member.id;
-    const token = lastMailToken('neha@setup-a.test');
-    assert.equal((await request(app).post('/api/v1/auth/reset-password').send({ token, password: 'Neha12345' })).status, 200);
-    const t = await tokenFor('neha@setup-a.test', 'Neha12345');
+    const t = await tokenFor('neha@setup-a.test', 'Start12345');
     const ctx = await api('get', '/context', t);
     assert.deepEqual(ctx.body.data.roles, ['accountant']);
+  });
+
+  test('admin sets a staff password: old sessions end, new password works', async () => {
+    const old = await tokenFor('neha@setup-a.test', 'Start12345');
+    assert.equal((await api('post', `/members/${newMemberId}/password`, T.teacherA).send({ password: 'Neha12345' })).status, 403);
+    assert.equal((await api('post', `/members/${newMemberId}/password`, T.adminA).send({ password: 'weak' })).status, 422);
+    const r = await api('post', `/members/${newMemberId}/password`, T.adminA).send({ password: 'Neha12345' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await api('get', '/context', old)).status, 401, 'signed out everywhere');
+    assert.equal((await request(app).post('/api/v1/auth/login').send({ email: 'neha@setup-a.test', password: 'Start12345' })).status, 401);
+    assert.equal((await api('get', '/context', await tokenFor('neha@setup-a.test', 'Neha12345'))).status, 200);
+
+    const ownerMember = await Membership.findOne({ schoolId: S.a._id, roles: 'school_owner' });
+    assert.equal((await api('post', `/members/${ownerMember._id}/password`, T.adminA).send({ password: 'Owner12345' })).body.error.code, 'OWNER_REQUIRED');
+    const adminMember = await Membership.findOne({ schoolId: S.a._id, roles: 'school_admin' });
+    assert.equal((await api('post', `/members/${adminMember._id}/password`, T.adminA).send({ password: 'Admin12345' })).body.error.code, 'SELF_MODIFICATION');
+    const bOwner = await Membership.findOne({ schoolId: S.b._id, roles: 'school_owner' });
+    assert.equal((await api('post', `/members/${bOwner._id}/password`, T.adminA).send({ password: 'Other12345' })).status, 404);
   });
 
   test('adding an existing user of another school creates only a membership', async () => {
@@ -219,10 +242,14 @@ describe('member management', () => {
     assert.equal(r.body.data.member.user.name, 'owner', 'global user is not renamed by a school');
     const again = await api('post', '/members', T.adminA).send({ name: 'x y', email: 'owner@setup-b.test', roles: ['teacher'] });
     assert.equal(again.body.error.code, 'ALREADY_MEMBER');
+    // School A may not reset the password of an account that school B also uses.
+    const set = await api('post', `/members/${r.body.data.member.id}/password`, T.adminA).send({ password: 'Taken12345' });
+    assert.equal(set.body.error.code, 'SHARED_ACCOUNT');
+    assert.ok(await tokenFor('owner@setup-b.test'), 'their own password still works');
   });
 
   test('plan seat limit', async () => {
-    const r = await api('post', '/members', T.adminA).send({ name: 'One Too Many', email: 'extra@setup-a.test', roles: ['staff'] });
+    const r = await api('post', '/members', T.adminA).send({ name: 'One Too Many', email: 'extra@setup-a.test', password: 'Extra12345', roles: ['staff'] });
     assert.equal(r.status, 403);
     assert.equal(r.body.error.code, 'PLAN_LIMIT_REACHED');
   });

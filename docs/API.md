@@ -108,7 +108,7 @@ Password policy: 8–128 characters, at least one letter and one number.
 ## Subscriptions, modules and effective permissions
 
 - Every module permission `<module>.<action>` belongs to a module.
-  - **Core modules** are always available: `school, campuses, users, roles, settings, subscription, audit, academics, calendar, students, parents, staff`.
+  - **Core modules** are always available: `school, campuses, users, roles, settings, subscription, audit, academics, calendar, students, parents, staff, certificates`.
   - **Plan modules** must be in the school's subscription: `admissions, attendance, timetable, fees, exams, homework, communication, reports`.
 - **Effective permissions = role permissions ∩ enabled modules**, recalculated on every request. Plan changes, role edits and suspensions apply immediately.
 - A subscription is usable while `trialing`, `active` or `past_due` and not past `currentPeriodEnd + graceDays`. After that its effective status is `expired`: plan modules are blocked, but core modules keep working so admins can still manage the account.
@@ -705,6 +705,40 @@ Permissions:
 | POST | `/hr/payroll/:id/recalculate`, `/finalize` | Draft only (`RUN_NOT_DRAFT`) |
 | POST | `/hr/payroll/:id/pay` | `{ method: bank_transfer\|cash\|cheque, paidAt?, reference? }`. Finalized runs only. Needs transactions (`503 TRANSACTIONS_UNAVAILABLE`). |
 | GET | `/hr/payslips/:id` | Any payslip (payroll staff) |
+
+## Certificates — `/certificates` 🔒🏫 (core module `certificates`)
+Transfer Certificate (TC), Character certificate and No Dues certificate. Staff only (`STAFF_ONLY`); families do not use these routes.
+
+Permissions:
+- `certificates.read`: admin, principal, accountant.
+- `certificates.issue`, `certificates.cancel`: admin, principal.
+- Issuing a TC also needs `students.update`, because it marks the student as left (403 otherwise).
+
+Rules:
+- **Numbering:** per school and type: `TC-0001`, `CC-0001`, `ND-0001`.
+- **Snapshot:** each certificate stores everything it prints (school header, student details, class, attendance, subjects, dues) when it is issued. Later edits to the student or the school never change an issued certificate.
+- **Dues** (`dues` in the draft):
+  - fees due now (open invoices due on or before today);
+  - fees not yet due;
+  - library books not returned;
+  - unpaid (`pending`) library fines. Fines already charged to fees count as fees;
+  - an active hostel room.
+- **No Dues:** refused with `409 DUES_PENDING` while fees are due, books are out or fines are unpaid. Instalments not yet due are noted on the certificate, not blocking.
+- **TC:**
+  - Every due listed above blocks the TC (`409 DUES_PENDING`, `details.blockers[]`), unless `duesOverrideReason` is given. The reason is kept in `duesOverride` and in the audit log.
+  - One valid TC per student (`TC_ALREADY_ISSUED`).
+  - `leavingDate` must be between the admission date and today.
+  - An active or inactive student is marked `leavingStatus` (`transferred` by default, or `alumni`, `withdrawn`), with `leftOn` and `leavingReason` set and the open-session enrollment ended. This is the same path as `PATCH /students/:id`.
+- **Cancel:** the certificate stays on file as `cancelled`. Cancelling a TC does not re-admit the student. Students with certificates can't be deleted.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET / PATCH | `/certificates/settings` | `{ affiliationNo, schoolCode }`, printed in the certificate header. PATCH needs `school.update`. |
+| GET | `/certificates` | Query `type (transfer\|character\|no_dues), status (issued\|cancelled), studentId, search (certificate no., student name or admission no.), page, limit` |
+| GET | `/certificates/students/:id/draft` | What the issue form shows: `student`, `fatherName`, `motherName`, `guardianName`, `admittedClass`, `lastClass`, `attendance`, `subjects`, `dues{ fees, library, hostel, noDuesBlockers[], leavingBlockers[], clearForNoDues, clearForTransfer }`, `certificates[]`, `hasValidTransfer` |
+| POST | `/certificates` | TC: `{ type: 'transfer', studentId, leavingDate, leavingStatus?, reason, conduct, promotion? (qualified\|not_qualified\|not_applicable), lastExamResult?, applicationDate?, remarks?, duesOverrideReason? }`. Character: `{ type: 'character', studentId, conduct, purpose?, remarks? }`. No Dues: `{ type: 'no_dues', studentId, purpose?, remarks? }`. `conduct` is one of `Excellent, Very good, Good, Satisfactory`. |
+| GET | `/certificates/:id` | Full certificate with `data` (the snapshot), `duesOverride`, `issuedByName` and the cancel details |
+| POST | `/certificates/:id/cancel` | `{ reason }`. A certificate that is already cancelled returns `ALREADY_CANCELLED`. |
 
 ## Communication and notifications (Phase 11) 🔒🏫 (plan module `communication`)
 

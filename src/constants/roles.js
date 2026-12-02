@@ -39,16 +39,16 @@ const ROLE_PERMISSION_SPEC = {
   school_admin: [
     'school.*', 'campuses.*', 'users.*', 'roles.*', 'academics.*', 'calendar.*', 'students.*', 'parents.*', 'staff.*',
     'admissions.*', 'attendance.*', 'timetable.*', 'fees.*', 'exams.*', 'homework.*', 'communication.*',
-    'reports.*', 'settings.*', 'audit.read', 'subscription.read', 'library.*', 'hr.*', 'inventory.*', 'hostel.*',
+    'reports.*', 'settings.*', 'audit.read', 'subscription.read', 'library.*', 'hr.*', 'inventory.*', 'hostel.*', 'certificates.*',
   ],
   principal: [
     'school.read', 'campuses.read', 'users.read', 'academics.*', 'calendar.*', 'students.*', 'parents.read', 'staff.read',
     'admissions.*', 'attendance.*', 'timetable.*', 'fees.read', 'fees.reports', 'exams.*', 'homework.*',
-    'communication.*', 'reports.read', 'audit.read', 'library.*', 'hr.read', 'hr.update', 'hr.self', 'inventory.read', 'hostel.*',
+    'communication.*', 'reports.read', 'audit.read', 'library.*', 'hr.read', 'hr.update', 'hr.self', 'inventory.read', 'hostel.*', 'certificates.*',
   ],
   accountant: [
     'school.read', 'campuses.read', 'academics.read', 'calendar.read', 'students.read', 'parents.read',
-    'fees.*', 'reports.read', 'communication.read', 'communication.send', 'hr.read', 'hr.payroll', 'hr.self', 'inventory.*', 'library.read',
+    'fees.*', 'reports.read', 'communication.read', 'communication.send', 'hr.read', 'hr.payroll', 'hr.self', 'inventory.*', 'library.read', 'certificates.read',
   ],
   teacher: [
     'school.read', 'academics.read', 'calendar.read', 'students.read', 'parents.read', 'attendance.read', 'attendance.mark',

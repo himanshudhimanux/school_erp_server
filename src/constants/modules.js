@@ -22,6 +22,7 @@ export const CORE_MODULES = Object.freeze([
   'students',
   'parents',
   'staff',
+  'certificates',
 ]);
 
 export const PLAN_MODULES = Object.freeze(['admissions', 'attendance', 'timetable', 'fees', 'exams', 'homework', 'communication', 'reports', 'library', 'hr', 'inventory', 'hostel']);
@@ -39,6 +40,7 @@ export const MODULE_LABELS = Object.freeze({
   hr: 'HR & Payroll',
   inventory: 'Inventory',
   hostel: 'Hostel',
+  certificates: 'Certificates',
 });
 
 const CORE_SET = new Set(CORE_MODULES);

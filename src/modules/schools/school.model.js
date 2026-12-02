@@ -58,6 +58,11 @@ const schoolSchema = new mongoose.Schema(
         maxFine: { type: Number, min: 1, default: null },
         fineCategoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'FeeCategory', default: null },
       },
+      certificates: {
+        // Printed on certificate headers (board affiliation number, UDISE code).
+        affiliationNo: { type: String, trim: true, maxlength: 40, default: null },
+        schoolCode: { type: String, trim: true, maxlength: 40, default: null },
+      },
       hr: {
         leaveQuota: { casual: Number, sick: Number, earned: Number, other: Number },
       },

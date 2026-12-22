@@ -163,6 +163,20 @@ describe('attendance marking', () => {
     assert.equal(n.status, 'cancelled');
   });
 
+  test('a save made by someone else in the meantime is not overwritten', async () => {
+    const sheet = await api('get', `/attendance/sections/${ids.secA}?date=${TODAY}`, T.teacher);
+    expectStatus(sheet, 200);
+    const loaded = sheet.body.data.sheet.submissions;
+    const body = { date: TODAY, defaultStatus: 'present', entries: [{ studentId: ids.s1, status: 'absent' }, { studentId: ids.s3, status: 'absent' }, { studentId: ids.s4, status: 'late' }] };
+    expectStatus(await mark(ids.secA, T.teacher, { ...body, expectedSubmissions: loaded }), 200);
+    const stale = await mark(ids.secA, T.teacher, { ...body, expectedSubmissions: loaded });
+    expectStatus(stale, 409);
+    assert.equal(stale.body.error.code, 'ATTENDANCE_CHANGED');
+    assert.equal(stale.body.error.details.submissions, loaded + 1);
+    // A first submission expects 0; a register that already exists rejects it.
+    expectStatus(await mark(ids.secA, T.teacher, { ...body, expectedSubmissions: 0 }), 409);
+  });
+
   test('duplicate notifications are skipped, new ones still inserted', async () => {
     const doc = (key) => ({ type: 'test.event', channel: 'none', recipient: {}, title: 't', body: 'b', data: {}, error: 'X', dedupeKey: key });
     assert.equal(await queueNotifications(S.a._id, [doc('dup-1')]), 1);
@@ -356,6 +370,8 @@ describe('timetable', () => {
     const my = await api('get', '/timetable/my', T.teacher2);
     expectStatus(my, 200);
     assert.deepEqual(my.body.data.entries.map((e) => [e.section.displayName, e.periodNumber, e.period.startTime]), [['Grade 1 - B', 1, '08:00'], ['Grade 1 - A', 2, '08:40']]);
+    assert.equal(my.body.data.schedule.periods.find((p) => p.number === 1).startTime, '08:00');
+    assert.ok(Array.isArray(my.body.data.schedule.workingDays));
     assert.equal((await api('get', '/timetable/my?day=2', T.teacher2)).body.data.entries.length, 0);
     expectStatus(await api('get', '/timetable/my?day=today', T.teacher2), 200);
     expectStatus(await api('get', `/timetable/teachers/${M.teacher2}`, T.teacher), 403);

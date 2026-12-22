@@ -234,9 +234,12 @@ export async function teacherTimetable(tenant, memberId, { sessionId, day }) {
   const campusIds = [...new Set(entries.map((e) => String(e.campusId)))];
   const schedules = new Map(await Promise.all(campusIds.map(async (c) => [c, await scheduleFor(schoolId, session._id, c)])));
   const decorated = await decorateEntries(schoolId, entries);
+  // The bell schedule, when every class of the teacher follows the same one (lets apps show free periods).
+  const used = [...new Map([...schedules.values()].filter(Boolean).map((s) => [String(s._id), s])).values()];
   return {
     session: { id: session._id, name: session.name },
     teacherId: memberId,
+    schedule: used.length === 1 ? { id: used[0]._id, name: used[0].name, workingDays: used[0].workingDays, periods: used[0].periods } : null,
     entries: decorated.map((d, i) => {
       const period = schedules.get(String(entries[i].campusId))?.periods.find((p) => p.number === d.periodNumber);
       return { ...d, period: period ? { label: period.label ?? null, startTime: period.startTime, endTime: period.endTime } : null };

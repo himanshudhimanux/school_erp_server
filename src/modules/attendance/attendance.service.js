@@ -179,7 +179,7 @@ export async function getSectionSheet(tenant, sectionId, date) {
  * Parent alerts go out only for today's attendance and only for status changes, so re-submitting
  * never repeats an alert.
  */
-export async function markSection(tenant, sectionId, { date, entries = [], defaultStatus }, ctx) {
+export async function markSection(tenant, sectionId, { date, entries = [], defaultStatus, expectedSubmissions }, ctx) {
   const schoolId = tenant.schoolId;
   const { section, displayName } = await loadSection(tenant, sectionId);
   if (section.status !== 'active') throw ApiError.badRequest('This section is inactive', { code: 'SECTION_INACTIVE' });
@@ -206,6 +206,16 @@ export async function markSection(tenant, sectionId, { date, entries = [], defau
   const outsiders = [...entryBy.keys()].filter((id) => !rosterSet.has(id));
   if (outsiders.length) throw ApiError.badRequest('Some students are not active in this section', { code: 'STUDENT_NOT_IN_SECTION', details: { studentIds: outsiders } });
   if (!roster.length) throw ApiError.badRequest('This section has no active students', { code: 'EMPTY_SECTION' });
+
+  if (expectedSubmissions !== undefined) {
+    const current = await AttendanceSheet.findOne({ schoolId, sectionId: section._id, date }).select('submissions markedBy updatedBy').populate('updatedBy', 'name').lean();
+    if ((current?.submissions ?? 0) !== expectedSubmissions) {
+      throw ApiError.conflict('Attendance for this class was saved by someone else while you were editing. Reload to see the latest register.', {
+        code: 'ATTENDANCE_CHANGED',
+        details: { submissions: current?.submissions ?? 0, updatedBy: current?.updatedBy?.name ?? null },
+      });
+    }
+  }
 
   const leaves = await approvedLeaves(schoolId, roster, date);
   const final = [];

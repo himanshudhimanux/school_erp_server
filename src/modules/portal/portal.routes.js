@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { Student, Enrollment, fullName } from '../students/student.model.js';
+import { School } from '../schools/school.model.js';
 import { Guardian, StudentGuardian } from '../parents/guardian.model.js';
 import { AcademicSession, Section } from '../academics/academics.models.js';
 import { decorateEnrollments } from '../students/enrollment.service.js';
@@ -23,6 +24,7 @@ import { listInbox, markRead, markAllRead } from '../notifications/notification.
 import { Payment } from '../fees/fee.models.js';
 import { familyLoans } from '../library/library.service.js';
 import { familyHostel } from '../hostel/hostel.service.js';
+import { familyHomework, familyHomeworkItem } from '../homework/homework.service.js';
 import { studentExamSchedule, studentResults, examReportCard, sessionReportCard } from '../exams/marks.service.js';
 import { studentFeeAccount, receiptFor } from '../fees/payment.service.js';
 import { getGatewaySettings, createOrder, verifyCheckout } from '../fees/gateway.service.js';
@@ -89,6 +91,13 @@ router.get('/student', async (req, res) => {
   if (!student) throw ApiError.notFound('No student record is linked to this account');
   const session = await AcademicSession.findOne({ schoolId, isCurrent: true }).lean();
   return ok(res, { session: session ? { id: session._id, name: session.name } : null, student: await childCard(schoolId, student, session) });
+});
+
+/** School contact details for families: only what a parent needs, never the school's settings. */
+router.get('/school', requirePermission('school.read'), async (req, res) => {
+  const s = await School.findById(req.tenant.schoolId).select('name phone email address settings.branding.logoUrl').lean();
+  if (!s) throw ApiError.notFound('School not found');
+  return ok(res, { name: s.name, phone: s.phone ?? null, email: s.email ?? null, address: s.address ?? null, logoUrl: s.settings?.branding?.logoUrl ?? null });
 });
 
 /* ------------------------------ family data ------------------------------ */
@@ -184,6 +193,21 @@ router.get('/report-card', requirePermission('exams.read'), validate({ query: st
 /* ------------------------------ library & hostel ------------------------------ */
 router.get('/library', requirePermission('library.read'), validate({ query: studentQuery }), async (req, res) => ok(res, await familyLoans(req.tenant, req.validatedQuery.studentId)));
 router.get('/hostel', requirePermission('hostel.read'), validate({ query: studentQuery }), async (req, res) => ok(res, await familyHostel(req.tenant, req.validatedQuery.studentId)));
+
+/* ------------------------------ homework ------------------------------ */
+router.get(
+  '/homework',
+  requirePermission('homework.read'),
+  validate({ query: paginationQuery.extend({ studentId: objectId.optional(), when: z.enum(['upcoming', 'past']).default('upcoming'), subjectId: objectId.optional() }) }),
+  async (req, res) => {
+    const { studentId, ...q } = req.validatedQuery;
+    const { items, meta } = await familyHomework(familyTenant(req.tenant), await familyStudent(req.tenant, studentId), q);
+    return ok(res, items, { meta });
+  },
+);
+router.get('/homework/:id', requirePermission('homework.read'), validate({ params: z.object({ id: objectId }), query: studentQuery }), async (req, res) =>
+  ok(res, await familyHomeworkItem(familyTenant(req.tenant), await familyStudent(req.tenant, req.validatedQuery.studentId), req.params.id)),
+);
 
 /* ------------------------------ inbox ------------------------------ */
 router.get('/notifications', validate({ query: paginationQuery.extend({ unread: z.enum(['true', 'false']).transform((v) => v === 'true').optional() }) }), async (req, res) => {

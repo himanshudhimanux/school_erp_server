@@ -420,7 +420,7 @@ Permissions:
 |---|---|---|
 | GET | `/attendance/daily?date=&campusId=` | Dashboard for the sections the caller can see. Returns:<ul><li>`day` (`isWorkingDay`, `reason`, `title`)</li><li>`totals` (`enrolled`, `sections`, `markedSections`, `total`, `present`, `absent`, `late`, `leave`, `percentage`)</li><li>`classes[]` (class-wise summary)</li><li>`sections[]` (`marked`, `counts`, `percentage`)</li><li>`unmarked[]`</li><li>`alerts` (counts by status)</li></ul>Needs mark, update or reports. |
 | GET | `/attendance/sections/:sectionId?date=` | The register (today by default). Returns `day`, `sheet` (counts, marked by/at, submissions) or `null`, `canEdit`, `lockedReason`, and `students[]` (rollNo, name, status, remark, `onApprovedLeave`, `suggestedStatus`). |
-| PUT | `/attendance/sections/:sectionId` | `{ date, defaultStatus?, entries[{ studentId, status, remark? }] }`. Every active student needs a status, taken in this order: the entry, then approved leave, then `defaultStatus` ("mark all present"). Otherwise `ATTENDANCE_INCOMPLETE` with `details.missing`. Students not in the section return `STUDENT_NOT_IN_SECTION`. Safe to re-submit. Returns the register plus `result{ created, changed, alertsQueued }`. |
+| PUT | `/attendance/sections/:sectionId` | `{ date, defaultStatus?, expectedSubmissions?, entries[{ studentId, status, remark? }] }`. Every active student needs a status, taken in this order: the entry, then approved leave, then `defaultStatus` ("mark all present"). Otherwise `ATTENDANCE_INCOMPLETE` with `details.missing`. Students not in the section return `STUDENT_NOT_IN_SECTION`. Safe to re-submit. `expectedSubmissions` is the `sheet.submissions` value the client loaded (`0` when the register was not marked yet): if someone saved in between, the request fails with 409 `ATTENDANCE_CHANGED` (`details.submissions`, `details.updatedBy`) and nothing is written. Returns the register plus `result{ created, changed, alertsQueued }`. |
 | GET | `/attendance/sections/:sectionId/register?month=YYYY-MM` | Month grid: `days[{ date, weekday, isWorkingDay, marked }]` and `students[{ rollNo, name, days{ 'YYYY-MM-DD': status }, totals{..., percentage} }]` |
 | GET | `/attendance/students/:studentId?sessionId=&from=&to=` | `{ student, session, from, to, summary{ total, present, absent, late, leave, percentage }, threshold, records[] }`. Defaults to the session start until today. Teachers see only their students; parents only their children. |
 | GET | `/attendance/reports/low` | Query `sessionId?, classId?, sectionId?, threshold? (default from settings), minDays?, page, limit`. Students below the threshold, lowest first, with `primaryGuardian{ name, phone }`. |
@@ -447,7 +447,7 @@ Permissions: `timetable.read` (staff, parents, students), `timetable.create|upda
 | PATCH / DELETE | `/timetable/bell-schedules/:id` | Removing a period or day that timetables use is refused (`PERIOD_IN_USE`, `DAY_IN_USE`). So is deleting a schedule in use (`SCHEDULE_IN_USE`). |
 | GET | `/timetable/sections/:sectionId` | `{ section, schedule, entries[{ day, dayName, periodNumber, subject, teacher, room }] }` |
 | PUT | `/timetable/sections/:sectionId` | Replaces the week: `{ entries[{ day, periodNumber, subjectId, teacherId?, room? }] }`. Each entry must use a working day (`INVALID_DAY`) and a teaching period (`INVALID_PERIOD`), and its subject must be in the class curriculum (`SUBJECT_NOT_IN_CLASS`). A teacher must be assigned to that subject in the section (`TEACHER_NOT_ASSIGNED`) and must be free in that period (`409 TEACHER_CLASH`, where `details.clashes` names the other class). `NO_BELL_SCHEDULE` if the session has none. |
-| GET | `/timetable/my?day=` | The signed-in teacher's week, or one day (`0–6` or `today`), with period times |
+| GET | `/timetable/my?day=` | The signed-in teacher's week, or one day (`0–6` or `today`), with period times. `schedule` is the bell schedule (`workingDays`, `periods`) when all the teacher's classes follow the same one, else `null` |
 | GET | `/timetable/teachers/:memberId?day=` | Another teacher's timetable (needs `timetable.update`) |
 
 Removing a subject from a class curriculum also removes it from that class's timetables. A teaching assignment used in a timetable can't be deleted (`TEACHING_ASSIGNMENT_IN_USE`).
@@ -743,6 +743,36 @@ Rules:
 | POST | `/certificates` | TC: `{ type: 'transfer', studentId, leavingDate, leavingStatus?, reason, conduct, promotion? (qualified\|not_qualified\|not_applicable), lastExamResult?, applicationDate?, remarks?, duesOverrideReason? }`. Character: `{ type: 'character', studentId, conduct, purpose?, remarks? }`. No Dues: `{ type: 'no_dues', studentId, purpose?, remarks? }`. `conduct` is one of `Excellent, Very good, Good, Satisfactory`. |
 | GET | `/certificates/:id` | Full certificate with `data` (the snapshot), `duesOverride`, `issuedByName` and the cancel details |
 | POST | `/certificates/:id/cancel` | `{ reason }`. A certificate that is already cancelled returns `ALREADY_CANCELLED`. |
+
+## Homework — `/homework` 🔒🏫 (plan module `homework`)
+
+Homework is set for one section and one subject. Staff only (`STAFF_ONLY` otherwise); parents and students read it through `/portal/homework`. There are no file attachments or student submissions yet.
+
+**Who may set and change homework.** Members with `homework.create` who are not section-scoped teachers (admins, principals) can set homework for any section they can see. A teacher can set it only for a subject they teach in that section (`NOT_SUBJECT_TEACHER`), or for any subject of a section they are class teacher of. Only the author or an admin edits, cancels or deletes it (`NOT_AUTHOR`).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/homework` | `homework.read` | Query `page, limit, sectionId, subjectId, status (published\|cancelled), mine (true), from, to (due-date range), search (title), order (asc\|desc)`. Teachers see their own sections. Latest due date first, or soonest first with `order=asc`. |
+| POST | `/homework` | `homework.create` | `{ sectionId, subjectId, title (3–150), instructions? (≤5000), assignedOn? (default: school's today), dueDate }`. The subject must be on the class curriculum (`SUBJECT_NOT_IN_CLASS`), the session open, and `dueDate ≥ assignedOn` (422 on `body.dueDate`). |
+| GET | `/homework/:id` | `homework.read` | Adds `canEdit` for the caller. |
+| PATCH | `/homework/:id` | `homework.update` | `{ title?, instructions?, assignedOn?, dueDate? }`. Cancelled homework can't be edited (`HOMEWORK_CANCELLED`). |
+| POST | `/homework/:id/cancel` | `homework.update` | `{ reason? }`. It disappears from the family view. `ALREADY_CANCELLED` if it was already cancelled. |
+| DELETE | `/homework/:id` | `homework.delete` | |
+
+Item shape: `{ _id, title, instructions, section { id, displayName }, subject { id, name, code }, teacher { id, name }, assignedOn, dueDate, status, displayStatus, cancelReason, createdAt }`. `displayStatus` is `upcoming`, `due_today`, `past_due` or `cancelled`, from the school's own date. Sections, subjects and sessions that have homework can't be deleted.
+
+### Family portal: school contact
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/portal/school` | `school.read`. Returns only `{ name, phone, email, address, logoUrl }`, for the app's "Contact school" screen. `GET /school` returns the full profile and settings and is meant for staff. |
+
+### Family portal: homework
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/portal/homework` | `homework.read`. Query `studentId?, when (upcoming\|past, default upcoming), subjectId?, page, limit`. Published homework of the student's current section. Upcoming means due today or later, soonest first; past is newest first. `meta.today` is the school's date. |
+| GET | `/portal/homework/:id` | `?studentId=`. 404 unless it belongs to the student's current section. |
 
 ## Communication and notifications (Phase 11) 🔒🏫 (plan module `communication`)
 

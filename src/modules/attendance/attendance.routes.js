@@ -25,6 +25,9 @@ const markSchema = z
   .object({
     date: dateOnly,
     defaultStatus: z.enum(ATTENDANCE_STATUSES).optional(),
+    // The sheet's `submissions` the client loaded (0 = not marked yet). When given, a save that
+    // someone else made in the meantime is rejected instead of overwritten.
+    expectedSubmissions: z.number().int().min(0).optional(),
     entries: z
       .array(z.object({ studentId: objectId, status: z.enum(ATTENDANCE_STATUSES), remark: z.string().trim().max(200).optional() }).strict())
       .max(500)

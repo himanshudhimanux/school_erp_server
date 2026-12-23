@@ -129,7 +129,8 @@ async function deliverPush(n) {
   if (!env.pushConfigured) throw new ProviderError('Push is not configured', { code: 'PUSH_NOT_CONFIGURED', permanent: true });
   const devices = n.recipient.userId ? await DeviceToken.find({ userId: n.recipient.userId }).select('token').lean() : [];
   if (!devices.length) throw new ProviderError('No registered device', { code: 'NO_DEVICE', permanent: true });
-  const data = { type: n.type, notificationId: n._id, ...(n.data?.studentId ? { studentId: n.data.studentId } : {}) };
+  // schoolId lets the app open the item only in the school it belongs to (a user can be in several).
+  const data = { type: n.type, notificationId: n._id, schoolId: n.schoolId, ...(n.data?.studentId ? { studentId: n.data.studentId } : {}) };
   let sent = null;
   let lastError = null;
   for (const d of devices) {

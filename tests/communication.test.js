@@ -228,6 +228,8 @@ describe('delivery', () => {
     assert.equal(sent.push.length, 1);
     assert.equal(sent.push[0].token, 'good-token-0123456789-parent');
     assert.equal(sent.push[0].data.type, 'attendance.absent');
+    assert.ok(sent.push[0].data.notificationId, 'the app uses it to mark the item read');
+    assert.ok(sent.push[0].data.schoolId, 'the app opens the item only in its own school');
     // The dead token was removed when FCM reported it unregistered.
     assert.equal(await DeviceToken.countDocuments({ token: 'dead-token-0123456789-parent' }), 0);
     ids.smsNotification = String(by.sms._id);

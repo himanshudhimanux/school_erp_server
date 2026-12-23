@@ -784,7 +784,7 @@ Every notification is one recipient on one channel, with a real delivery status.
 | `in_app` | App inbox (`/portal/notifications`) | Always | `sent` on creation; `readAt` when opened |
 | `email` | Brevo transactional email API | `BREVO_API_KEY` set | `queued` → `sent` \| `failed` (`EMAIL_NOT_CONFIGURED` without Brevo) |
 | `sms`, `whatsapp` | Twilio Messages API | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_SMS_FROM` / `TWILIO_WHATSAPP_FROM` | `queued` → `sent` → `delivered` (only after Twilio's receipt; needs `PUBLIC_API_URL`) \| `failed` |
-| `push` | Firebase Cloud Messaging HTTP v1 | `FCM_SERVICE_ACCOUNT` (service-account JSON path or base64) | `queued` → `sent` \| `failed`. Created only for users with a registered device. |
+| `push` | Firebase Cloud Messaging HTTP v1 | `FCM_SERVICE_ACCOUNT` (service-account JSON path or base64) | `queued` → `sent` \| `failed`. Created only for users with a registered device. The FCM message has `notification{ title, body }` and string `data{ type, notificationId, schoolId, studentId? }`, which the app uses to open the right screen and mark the item read. |
 | `none` | — | — | `failed` with `NO_GUARDIAN` / `NO_CONTACT_CHANNEL`: the person could not be reached |
 
 - Queued messages are delivered in the background right after they are created, by a check every minute, and on server start.

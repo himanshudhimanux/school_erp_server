@@ -16,7 +16,8 @@
     "db:indexes": "node scripts/sync-indexes.js",
     "seed:load": "node scripts/seed-load.js",
     "load-test": "node scripts/load-test.js",
-    "create-superadmin": "node scripts/create-superadmin.js"
+    "create-superadmin": "node scripts/create-superadmin.js",
+    "db:remove-sms-whatsapp": "node scripts/remove-sms-whatsapp.js"
   },
   "devDependencies": {
     "autocannon": "^7.15.0",

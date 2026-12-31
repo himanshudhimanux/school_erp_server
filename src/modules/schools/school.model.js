@@ -74,14 +74,14 @@ const schoolSchema = new mongoose.Schema(
           onDueDate: { type: Boolean, default: true },
           // Days after the due date while unpaid (e.g. 3, 7, 15).
           afterDays: { type: [{ type: Number, min: 1, max: 120 }], default: [3, 7] },
-          channels: { type: [{ type: String, enum: ['in_app', 'email', 'sms', 'whatsapp', 'push'] }], default: ['in_app', 'email'] },
+          channels: { type: [{ type: String, enum: ['in_app', 'email', 'push'] }], default: ['in_app', 'email'] },
           // Local hour (school timezone) from which the daily run may send.
           sendHour: { type: Number, min: 0, max: 23, default: 9 },
         },
       },
       notifications: {
         // Channels for automatic alerts (absences, results). In-app is always included.
-        alertChannels: { type: [{ type: String, enum: ['in_app', 'email', 'sms', 'whatsapp', 'push'] }], default: undefined },
+        alertChannels: { type: [{ type: String, enum: ['in_app', 'email', 'push'] }], default: undefined },
       },
       branding: {
         primaryColor: { type: String, match: /^#[0-9a-fA-F]{6}$/, default: '#2563EB' },

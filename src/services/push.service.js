@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { ProviderError } from './twilio.service.js';
+import { ProviderError } from './providerError.js';
 
 /**
  * Push notifications through Firebase Cloud Messaging HTTP v1.

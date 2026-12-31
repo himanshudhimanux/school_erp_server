@@ -14,7 +14,6 @@ import { createApp } from './helpers.js';
 const EXCEPTIONS = {
   'auth/auth.routes.js': 'Sign-in, password reset and the caller’s own sessions (rate limited; no school data)',
   'fees/webhook.routes.js': 'Razorpay webhook: authenticated by the school’s webhook signature',
-  'notifications/notification.routes.js#twilioWebhookRoutes': 'Twilio receipts: authenticated by X-Twilio-Signature',
   'notifications/notification.routes.js#deviceRoutes': 'Caller registers or removes their own push token',
   'portal/portal.routes.js GET /children': 'Family self-service: the caller’s own linked children only',
   'portal/portal.routes.js GET /student': 'Family self-service: resolved from the caller’s own membership',

@@ -35,16 +35,6 @@ const schema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
   // Sign-in, password reset and verification attempts per client IP per 15 minutes.
   AUTH_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().positive().default(30),
-  // Public base URL of this API (e.g. https://api.example.com), used for provider delivery callbacks.
-  PUBLIC_API_URL: z.string().url().optional(),
-  // SMS and WhatsApp through Twilio. A channel is available only when its sender is set.
-  TWILIO_ACCOUNT_SID: z.string().optional(),
-  TWILIO_AUTH_TOKEN: z.string().optional(),
-  TWILIO_SMS_FROM: z.string().optional(),
-  TWILIO_WHATSAPP_FROM: z.string().optional(),
-  TWILIO_API_URL: z.string().url().default('https://api.twilio.com'),
-  // Country calling code added to local numbers without one (91 = India).
-  SMS_DEFAULT_COUNTRY_CODE: z.string().regex(/^\d{1,4}$/).default('91'),
   // Push through Firebase Cloud Messaging (HTTP v1): path to the service-account JSON, or the JSON itself base64-encoded.
   FCM_SERVICE_ACCOUNT: z.string().optional(),
   FCM_API_URL: z.string().url().default('https://fcm.googleapis.com'),
@@ -68,9 +58,6 @@ export const env = Object.freeze({
   emailConfigured: Boolean(raw.BREVO_API_KEY),
   requireTransactions: raw.REQUIRE_TRANSACTIONS ?? false,
   jobsEnabled: raw.JOBS_ENABLED ?? raw.NODE_ENV !== 'test',
-  twilioConfigured: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN),
-  smsConfigured: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_SMS_FROM),
-  whatsappConfigured: Boolean(raw.TWILIO_ACCOUNT_SID && raw.TWILIO_AUTH_TOKEN && raw.TWILIO_WHATSAPP_FROM),
   pushConfigured: Boolean(raw.FCM_SERVICE_ACCOUNT),
 });
 
@@ -92,7 +79,6 @@ export function productionIssues(e) {
   if (!e.requireTransactions) warnings.push('REQUIRE_TRANSACTIONS is not true: the server will start on a standalone MongoDB where fee payments are refused');
   if (!e.emailConfigured) warnings.push('BREVO_API_KEY is not set: account set-up, password reset and email notifications will not be delivered');
   if (e.emailConfigured && /localhost|example\.com|resend\.dev/i.test(e.MAIL_FROM)) warnings.push('MAIL_FROM is not a real sender; set it to an address verified in Brevo (Senders page)');
-  if (e.PUBLIC_API_URL && !e.PUBLIC_API_URL.startsWith('https://')) warnings.push('PUBLIC_API_URL is not https');
   return { errors, warnings };
 }
 

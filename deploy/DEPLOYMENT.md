@@ -82,8 +82,7 @@ Production values:
 | `TRUST_PROXY` | `1` (behind Nginx, so rate limits see the real visitor IP) |
 | `REQUIRE_TRANSACTIONS` | `true` |
 | `BREVO_API_KEY`, `MAIL_FROM` | Brevo API key and a sender address verified in Brevo (Senders page; a plain mailbox works, no domain needed). Needed for account set-up and password-reset emails. |
-| `PUBLIC_API_URL` | `https://erp.yourschool.in` (Twilio delivery receipts) |
-| `TWILIO_*`, `FCM_SERVICE_ACCOUNT` | optional, see the README |
+| `FCM_SERVICE_ACCOUNT` | optional (push notifications), see the README |
 
 The server **refuses to start** if the production setup is unsafe. Examples:
 - a missing or short encryption key;
@@ -147,7 +146,6 @@ Certbot renews the certificate automatically.
 | Provider | What to set |
 |---|---|
 | **Razorpay** (each school, in Fee Setup → Online payments) | Webhook URL `https://erp.yourschool.in/api/v1/webhooks/razorpay/<schoolId>` (shown on that page), events `payment.captured` and `order.paid` |
-| **Twilio** | Nothing to set in the Twilio console. Each message carries `PUBLIC_API_URL/api/v1/webhooks/twilio/status` as its status callback. |
 | **Firebase** | Download the service-account JSON to `/opt/school-erp/secrets/fcm.json` (`chmod 600`) and set `FCM_SERVICE_ACCOUNT=/opt/school-erp/secrets/fcm.json` |
 | **Android app** | Set the release API URL in `mobile/src/config.js` (`https://erp.yourschool.in/api/v1`) before building the release APK |
 

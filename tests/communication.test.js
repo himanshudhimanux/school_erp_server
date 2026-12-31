@@ -1,14 +1,15 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { generateKeyPairSync, createHmac } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 
-/* ---------- fake Twilio + Google OAuth + FCM, started before the app reads its environment ---------- */
+/* ---------- fake Google OAuth + FCM, started before the app reads its environment ---------- */
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
-const sent = { sms: [], push: [], oauth: 0 };
-let smsCounter = 0;
+const sent = { push: [], oauth: 0 };
+// fcm.outage makes every send fail with 503 (a temporary provider problem).
+const fcm = { outage: false };
 const readBody = (req) => new Promise((resolve) => {
   let b = '';
   req.on('data', (c) => (b += c));
@@ -20,16 +21,6 @@ const mock = http.createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(json));
   };
-  if (req.url === '/2010-04-01/Accounts/ACtest/Messages.json') {
-    const auth = Buffer.from((req.headers.authorization || '').replace('Basic ', ''), 'base64').toString();
-    if (auth !== 'ACtest:twilio-secret') return reply(401, { code: 20003, message: 'Authenticate' });
-    const p = Object.fromEntries(new URLSearchParams(body));
-    if (p.To.endsWith('+911111111111')) return reply(400, { code: 21211, message: "The 'To' number is not valid" });
-    if (p.To.endsWith('+912222222222')) return reply(503, { message: 'Service unavailable' });
-    smsCounter += 1;
-    sent.sms.push(p);
-    return reply(201, { sid: `SM${smsCounter}`, status: 'queued' });
-  }
   if (req.url === '/token') {
     const assertion = new URLSearchParams(body).get('assertion');
     try {
@@ -43,6 +34,8 @@ const mock = http.createServer(async (req, res) => {
   if (req.url === '/v1/projects/demo-project/messages:send') {
     if (req.headers.authorization !== 'Bearer google-token') return reply(401, { error: { status: 'UNAUTHENTICATED' } });
     const { message } = JSON.parse(body);
+    if (fcm.outage) return reply(503, { error: { status: 'UNAVAILABLE', message: 'Service unavailable' } });
+    if (message.token.startsWith('reject')) return reply(400, { error: { status: 'INVALID_ARGUMENT', message: 'Invalid notification payload', details: [{ errorCode: 'INVALID_ARGUMENT' }] } });
     if (message.token.startsWith('dead')) return reply(404, { error: { status: 'NOT_FOUND', message: 'Requested entity was not found.', details: [{ errorCode: 'UNREGISTERED' }] } });
     sent.push.push(message);
     return reply(200, { name: `projects/demo-project/messages/${sent.push.length}` });
@@ -51,12 +44,6 @@ const mock = http.createServer(async (req, res) => {
 });
 await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 const MOCK = `http://127.0.0.1:${mock.address().port}`;
-process.env.TWILIO_ACCOUNT_SID = 'ACtest';
-process.env.TWILIO_AUTH_TOKEN = 'twilio-secret';
-process.env.TWILIO_SMS_FROM = '+15005550006';
-process.env.TWILIO_WHATSAPP_FROM = '+14155238886';
-process.env.TWILIO_API_URL = MOCK;
-process.env.PUBLIC_API_URL = 'https://api.school.test';
 process.env.FCM_API_URL = MOCK;
 process.env.FCM_SERVICE_ACCOUNT = Buffer.from(JSON.stringify({ project_id: 'demo-project', client_email: 'push@demo-project.iam.gserviceaccount.com', private_key: privateKey, token_uri: `${MOCK}/token` })).toString('base64');
 
@@ -65,11 +52,11 @@ const { AcademicSession, SchoolClass, Section } = await import('../src/modules/a
 const { Student, Enrollment } = await import('../src/modules/students/student.model.js');
 const { Guardian, StudentGuardian } = await import('../src/modules/parents/guardian.model.js');
 const { Notification } = await import('../src/modules/notifications/notification.model.js');
+const { School } = await import('../src/modules/schools/school.model.js');
 const { DeviceToken } = await import('../src/modules/notifications/device.model.js');
 const { Announcement } = await import('../src/modules/communication/announcement.model.js');
 const { runScheduledAnnouncements } = await import('../src/modules/communication/communication.service.js');
 const { processDeliveryQueue, settleBackgroundWork } = await import('../src/modules/notifications/notification.service.js');
-const { toE164 } = await import('../src/services/twilio.service.js');
 const { todayIn, addDays, formatDateOnly } = await import('../src/utils/dates.js');
 
 let app;
@@ -88,7 +75,6 @@ const settle = async () => {
   await settleBackgroundWork();
   await processDeliveryQueue();
 };
-const twilioSign = (url, params) => createHmac('sha1', 'twilio-secret').update(url + Object.keys(params).sort().map((k) => `${k}${params[k]}`).join('')).digest('base64');
 
 before(async () => {
   await setupDb();
@@ -156,27 +142,25 @@ after(async () => {
   mock.close();
 });
 
-describe('phone numbers', () => {
-  test('local numbers get the default country code', () => {
-    assert.equal(toE164('98765 43210'), '+919876543210');
-    assert.equal(toE164('09876543210'), '+919876543210');
-    assert.equal(toE164('+1 (415) 555-0100'), '+14155550100');
-    assert.equal(toE164('12'), null);
-  });
-});
-
 describe('channels and templates', () => {
   test('channel overview reflects configured providers; only admins choose alert channels', async () => {
     const r = await api('get', '/communication/channels', T.teacher);
     expectStatus(r, 200);
     const by = Object.fromEntries(r.body.data.channels.map((c) => [c.channel, c]));
-    assert.deepEqual([by.in_app.available, by.email.available, by.sms.available, by.whatsapp.available, by.push.available], [true, false, true, true, true]);
-    assert.equal(by.sms.deliveryReceipts, true);
+    assert.deepEqual(Object.keys(by).sort(), ['email', 'in_app', 'push']); // SMS and WhatsApp were removed
+    assert.deepEqual([by.in_app.available, by.email.available, by.push.available], [true, false, true]);
+    assert.equal(by.in_app.deliveryReceipts, 'read');
     assert.deepEqual(r.body.data.alertChannels, ['in_app', 'email', 'push']);
-    expectStatus(await api('patch', '/communication/channels', T.teacher).send({ alertChannels: ['sms'] }), 403);
-    const u = await api('patch', '/communication/channels', T.admin).send({ alertChannels: ['sms', 'push'] });
+    expectStatus(await api('patch', '/communication/channels', T.teacher).send({ alertChannels: ['push'] }), 403);
+    expectStatus(await api('patch', '/communication/channels', T.admin).send({ alertChannels: ['sms'] }), 422);
+    const u = await api('patch', '/communication/channels', T.admin).send({ alertChannels: ['push'] });
     expectStatus(u, 200);
-    assert.deepEqual(u.body.data.alertChannels, ['in_app', 'sms', 'push']);
+    assert.deepEqual(u.body.data.alertChannels, ['in_app', 'push']);
+    // Settings saved before SMS/WhatsApp were removed are read without them.
+    await School.collection.updateOne({ _id: S.a._id }, { $set: { 'settings.notifications.alertChannels': ['sms', 'push', 'whatsapp'], 'settings.fees.reminders.channels': ['sms'] } });
+    const legacy = await api('get', '/communication/channels', T.admin);
+    assert.deepEqual(legacy.body.data.alertChannels, ['in_app', 'push']);
+    assert.deepEqual(legacy.body.data.feeReminderChannels, ['in_app', 'email']);
     expectStatus(await api('get', '/communication/channels', T.parent), 403);
   });
 
@@ -203,6 +187,7 @@ describe('delivery', () => {
     const reg = (t, token) => api('post', '/devices', t).send({ token, platform: 'android' });
     expectStatus(await reg(T.parent, 'good-token-0123456789-parent'), 200);
     expectStatus(await reg(T.parent, 'dead-token-0123456789-parent'), 200);
+    expectStatus(await reg(T.parent2, 'reject-token-0123456789-parent2'), 200);
     expectStatus(await reg(T.teacher, 'shared-token-0123456789'), 200);
     expectStatus(await reg(T.admin, 'shared-token-0123456789'), 200);
     const shared = await DeviceToken.findOne({ token: 'shared-token-0123456789' }).lean();
@@ -212,54 +197,46 @@ describe('delivery', () => {
     expectStatus(await request(app).post('/api/v1/devices').send({ token: 'x'.repeat(30) }), 401);
   });
 
-  test('absent alert goes out by SMS and push with the school template', async () => {
+  test('absent alert goes out by push with the school template', async () => {
     const r = await api('put', `/attendance/sections/${ids.secA}`, T.admin).send({ date: TODAY, defaultStatus: 'present', entries: [{ studentId: ids.asha, status: 'absent' }] });
     expectStatus(r, 200);
     await settle();
     const rows = await Notification.find({ schoolId: S.a._id, 'data.studentId': ids.asha, type: 'attendance.absent' }).lean();
     const by = Object.fromEntries(rows.map((n) => [n.channel, n]));
-    assert.deepEqual(Object.keys(by).sort(), ['in_app', 'push', 'sms']);
-    assert.equal(by.sms.status, 'sent');
-    assert.match(by.sms.providerMessageId, /^SM\d+$/);
-    const msg = sent.sms.find((m) => m.To === '+919876543210');
-    assert.match(msg.Body, /^ABSENT: Asha K of Grade 1 - A on /);
-    assert.equal(msg.StatusCallback, 'https://api.school.test/api/v1/webhooks/twilio/status');
+    assert.deepEqual(Object.keys(by).sort(), ['in_app', 'push']);
     assert.equal(by.push.status, 'sent');
+    assert.match(by.push.providerMessageId, /^projects\/demo-project\/messages\/\d+$/);
     assert.equal(sent.push.length, 1);
     assert.equal(sent.push[0].token, 'good-token-0123456789-parent');
     assert.equal(sent.push[0].data.type, 'attendance.absent');
+    assert.match(sent.push[0].notification.body, /^ABSENT: Asha K of Grade 1 - A on /);
     assert.ok(sent.push[0].data.notificationId, 'the app uses it to mark the item read');
     assert.ok(sent.push[0].data.schoolId, 'the app opens the item only in its own school');
     // The dead token was removed when FCM reported it unregistered.
     assert.equal(await DeviceToken.countDocuments({ token: 'dead-token-0123456789-parent' }), 0);
-    ids.smsNotification = String(by.sms._id);
-    ids.smsSid = by.sms.providerMessageId;
+    ids.pushNotification = String(by.push._id);
   });
 
-  test('Twilio receipts are signature-checked and only move status forward', async () => {
-    const url = 'https://api.school.test/api/v1/webhooks/twilio/status';
-    const post = (params, sig) => request(app).post('/api/v1/webhooks/twilio/status').type('form').set('X-Twilio-Signature', sig).send(params);
-    const delivered = { MessageSid: ids.smsSid, MessageStatus: 'delivered', AccountSid: 'ACtest' };
-    expectStatus(await post(delivered, 'bad-signature'), 403);
-    expectStatus(await post(delivered, twilioSign(url, delivered)), 200);
-    const late = { MessageSid: ids.smsSid, MessageStatus: 'sent' };
-    expectStatus(await post(late, twilioSign(url, late)), 200);
-    const n = await Notification.findOne({ schoolId: S.a._id, _id: ids.smsNotification }).lean();
-    assert.equal(n.status, 'delivered');
-    assert.ok(n.deliveredAt);
-  });
-
-  test('rejected numbers fail at once; provider outages retry with backoff; failures can be retried', async () => {
-    // Absent alerts for Parent Two (number Twilio rejects).
+  test('rejected devices fail at once; provider outages retry with backoff; failures can be retried', async () => {
+    // Absent alert for Parent Two, whose device FCM rejects (a permanent error).
     await api('put', `/attendance/sections/${ids.secB}`, T.admin).send({ date: TODAY, defaultStatus: 'present', entries: [{ studentId: ids.formula, status: 'absent' }] });
-    // ... and for North Parent (provider returns 503).
+    // North Parent has no app login and no email: recorded as unreachable.
     await api('put', `/attendance/sections/${ids.secN}`, T.admin).send({ date: TODAY, defaultStatus: 'present', entries: [{ studentId: ids.neel, status: 'absent' }] });
     await settle();
-    const rejected = await Notification.findOne({ schoolId: S.a._id, 'data.studentId': ids.formula, channel: 'sms' }).lean();
+    const rejected = await Notification.findOne({ schoolId: S.a._id, 'data.studentId': ids.formula, channel: 'push' }).lean();
     assert.equal(rejected.status, 'failed');
-    assert.match(rejected.error, /^TWILIO_21211/);
+    assert.match(rejected.error, /^FCM_INVALID_ARGUMENT/);
     assert.equal(rejected.attempts, 1);
-    const outage = await Notification.findOne({ schoolId: S.a._id, 'data.studentId': ids.neel, channel: 'sms' }).lean();
+    const unreachable = await Notification.findOne({ schoolId: S.a._id, 'data.studentId': ids.neel, type: 'attendance.absent' }).lean();
+    assert.deepEqual([unreachable.channel, unreachable.error], ['none', 'NO_CONTACT_CHANNEL']);
+
+    // A temporary FCM outage: the message waits and is retried later.
+    fcm.outage = true;
+    const bus = await api('post', '/communication/announcements', T.admin).send({ title: 'Bus delay', body: 'Buses are 20 minutes late.', audience: { scope: 'parents', sectionIds: [ids.secA] }, channels: ['push'] });
+    expectStatus(await api('post', `/communication/announcements/${bus.body.data._id}/send`, T.admin).send({}), 200);
+    await settle();
+    fcm.outage = false;
+    const outage = await Notification.findOne({ schoolId: S.a._id, 'data.announcementId': bus.body.data._id, channel: 'push' }).lean();
     assert.equal(outage.status, 'queued');
     assert.equal(outage.attempts, 1);
     assert.ok(outage.nextAttemptAt > new Date());
@@ -269,17 +246,18 @@ describe('delivery', () => {
     expectStatus(await api('post', `/communication/notifications/${rejected._id}/retry`, T.teacher), 403);
     const retry = await api('post', `/communication/notifications/${rejected._id}/retry`, T.admin);
     expectStatus(retry, 200);
-    assert.equal(retry.body.data.status, 'failed'); // Twilio still rejects it
-    assert.equal((await api('post', `/communication/notifications/${ids.smsNotification}/retry`, T.admin)).body.error.code, 'NOT_RETRYABLE');
+    assert.equal(retry.body.data.status, 'failed'); // FCM still rejects it
+    assert.equal((await api('post', `/communication/notifications/${ids.pushNotification}/retry`, T.admin)).body.error.code, 'NOT_RETRYABLE');
     expectStatus(await api('post', `/communication/notifications/${rejected._id}/retry`, T.ownerB), 404);
   });
 
   test('notification history: filters, status totals, campus limits, staff only', async () => {
-    const all = await api('get', '/communication/notifications?channel=sms', T.admin);
+    const all = await api('get', '/communication/notifications?channel=push', T.admin);
     expectStatus(all, 200);
-    assert.equal(all.body.meta.total, 3);
+    assert.equal(all.body.meta.total, 3); // Asha's alert (sent), Parent Two's (failed), the bus delay (retrying)
     assert.ok(all.body.meta.byStatus.failed >= 1);
-    const north = await api('get', '/communication/notifications?channel=sms', T.northPrincipal);
+    expectStatus(await api('get', '/communication/notifications?channel=sms', T.admin), 422);
+    const north = await api('get', '/communication/notifications?channel=none', T.northPrincipal);
     assert.deepEqual(north.body.data.map((n) => String(n.data.studentId)), [ids.neel]);
     expectStatus(await api('get', '/communication/notifications', T.teacher), 403);
     expectStatus(await api('get', '/communication/notifications', T.parent), 403);
@@ -289,9 +267,9 @@ describe('delivery', () => {
 
 describe('announcements and notices', () => {
   test('teachers draft, only senders send; audience is validated', async () => {
-    const draft = await api('post', '/communication/announcements', T.teacher).send({ title: 'Sports day', body: 'Sports day is on Friday.', audience: { scope: 'parents', classIds: [ids.g1] }, channels: ['sms'] });
+    const draft = await api('post', '/communication/announcements', T.teacher).send({ title: 'Sports day', body: 'Sports day is on Friday.', audience: { scope: 'parents', classIds: [ids.g1] }, channels: ['push'] });
     expectStatus(draft, 201);
-    assert.deepEqual(draft.body.data.channels, ['in_app', 'sms']);
+    assert.deepEqual(draft.body.data.channels, ['in_app', 'push']);
     assert.equal(draft.body.data.audience.classes[0].name, 'Grade 1');
     ids.sports = draft.body.data._id;
     expectStatus(await api('post', `/communication/announcements/${ids.sports}/send`, T.teacher).send({}), 403);
@@ -309,11 +287,11 @@ describe('announcements and notices', () => {
     await settle();
     const rows = await Notification.find({ schoolId: S.a._id, 'data.announcementId': ids.sports }).lean();
     assert.equal(rows.filter((n) => n.channel === 'in_app').length, 2); // North Parent has no app login
-    assert.equal(rows.filter((n) => n.channel === 'sms').length, 3);
+    assert.equal(rows.filter((n) => n.channel === 'push').length, 1); // only Parent One has a registered phone
+    assert.equal(rows.filter((n) => n.channel === 'none').length, 1); // North Parent: no login, no email
     const detail = await api('get', `/communication/announcements/${ids.sports}`, T.admin);
     assert.equal(detail.body.data.delivery.in_app.total, 2);
-    assert.equal(detail.body.data.delivery.sms.sent, 2);
-    assert.equal(detail.body.data.delivery.sms.queued, 1); // provider outage, retrying
+    assert.equal(detail.body.data.delivery.push.sent, 1);
     assert.equal((await api('post', `/communication/announcements/${ids.sports}/send`, T.admin).send({})).body.error.code, 'ANNOUNCEMENT_NOT_DRAFT');
     assert.equal((await api('patch', `/communication/announcements/${ids.sports}`, T.admin).send({ title: 'Changed' })).body.error.code, 'ANNOUNCEMENT_NOT_EDITABLE');
     expectStatus(await api('delete', `/communication/announcements/${ids.sports}`, T.admin), 409);
@@ -396,7 +374,7 @@ describe('reports', () => {
     assert.deepEqual(admin.body.data.students.byClass.map((c) => [c.name, c.students]), [['Grade 1', 3], ['Grade 2', 2]]);
     assert.equal(admin.body.data.attendance.today.absent, 3);
     assert.equal(admin.body.data.fees.months.length, 12);
-    assert.ok(admin.body.data.communication.byChannel.sms);
+    assert.ok(admin.body.data.communication.byChannel.push);
 
     const accountant = await api('get', '/reports/overview', T.accountant);
     expectStatus(accountant, 200);

@@ -414,7 +414,7 @@ Permissions:
 - Changing a student from absent to something else cancels alerts that haven't gone out yet. An alert that was already sent stays sent.
 - Backfilled (past) dates never alert.
 - Students with no reachable guardian get a `failed` entry with `NO_GUARDIAN` or `NO_CONTACT_CHANNEL`, so the school can see who wasn't informed.
-- Emails fail with `EMAIL_NOT_CONFIGURED` until Brevo is set up. Alerts also go by SMS, WhatsApp and push on the school's alert channels once those are configured (see Communication).
+- Emails fail with `EMAIL_NOT_CONFIGURED` until Brevo is set up. Alerts also go by push on the school's alert channels once Firebase is configured (see Communication).
 
 | Method | Path | Notes |
 |---|---|---|
@@ -538,16 +538,16 @@ Each school connects **its own** Razorpay account, so fees go straight to the sc
 
 ### Automated fee reminders
 - Rules are relative to the due date: days before (e.g. 3 and 1), on the day, and days after (e.g. 3 and 7) while unpaid.
-- Reminders go to every guardian who receives alerts, on each configured channel they can be reached on: `in_app`, `email`, `sms`, `whatsapp`, `push` (see Communication).
+- Reminders go to every guardian who receives alerts, on each configured channel they can be reached on: `in_app`, `email`, `push` (see Communication).
 - Each invoice + rule + guardian + channel is sent at most once.
 - The scheduler checks hourly and sends from `sendHour` in the school's timezone.
 - Students with no reachable guardian are recorded as `failed` (`NO_GUARDIAN` / `NO_CONTACT_CHANNEL`).
-- Email shows as `failed: EMAIL_NOT_CONFIGURED` until Brevo is set up. SMS, WhatsApp and push can be chosen once configured on the server. Wording comes from the school's message templates.
+- Email shows as `failed: EMAIL_NOT_CONFIGURED` until Brevo is set up. Push can be chosen once Firebase is configured on the server. Wording comes from the school's message templates.
 
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/fees/reminders` | `{ settings, channels[{ channel, label, available }], upcoming[{ date, rule, invoices }] (next 7 days), last30Days{ byStatus, byChannel }, recent[] }` |
-| PATCH | `/fees/reminders/settings` | `{ enabled?, beforeDays?, onDueDate?, afterDays?, channels? (in_app\|email\|sms\|whatsapp\|push), sendHour? }`. Off by default. |
+| PATCH | `/fees/reminders/settings` | `{ enabled?, beforeDays?, onDueDate?, afterDays?, channels? (in_app\|email\|push), sendHour? }`. Off by default. |
 | POST | `/fees/reminders/run` | Runs today's rules now (safe to repeat) |
 
 ### Reports
@@ -783,23 +783,22 @@ Every notification is one recipient on one channel, with a real delivery status.
 |---|---|---|---|
 | `in_app` | App inbox (`/portal/notifications`) | Always | `sent` on creation; `readAt` when opened |
 | `email` | Brevo transactional email API | `BREVO_API_KEY` set | `queued` → `sent` \| `failed` (`EMAIL_NOT_CONFIGURED` without Brevo) |
-| `sms`, `whatsapp` | Twilio Messages API | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_SMS_FROM` / `TWILIO_WHATSAPP_FROM` | `queued` → `sent` → `delivered` (only after Twilio's receipt; needs `PUBLIC_API_URL`) \| `failed` |
 | `push` | Firebase Cloud Messaging HTTP v1 | `FCM_SERVICE_ACCOUNT` (service-account JSON path or base64) | `queued` → `sent` \| `failed`. Created only for users with a registered device. The FCM message has `notification{ title, body }` and string `data{ type, notificationId, schoolId, studentId? }`, which the app uses to open the right screen and mark the item read. |
 | `none` | — | — | `failed` with `NO_GUARDIAN` / `NO_CONTACT_CHANNEL`: the person could not be reached |
 
 - Queued messages are delivered in the background right after they are created, by a check every minute, and on server start.
 - Each message is claimed before sending, so overlapping runs never send twice.
 - Temporary provider errors (network, 5xx, 429) are retried after 1 and 5 minutes, three attempts in total. While waiting, the status is `queued` with `attempts > 0` (shown as "retrying").
-- Rejected requests (invalid number, unknown token) fail at once. FCM tokens reported as unregistered are deleted.
-- SMS, WhatsApp and push can be selected (alert channels, fee reminder channels, announcements) only when configured: otherwise `400 CHANNEL_NOT_CONFIGURED`.
-- Phone numbers without a country code get `SMS_DEFAULT_COUNTRY_CODE` (default 91).
+- Rejected requests (no email address, invalid push message) fail at once. FCM tokens reported as unregistered are deleted.
+- Push can be selected (alert channels, fee reminder channels, announcements) only when Firebase is configured: otherwise `400 CHANNEL_NOT_CONFIGURED`.
+- SMS and WhatsApp (Twilio) were removed. Settings saved before that are read without them; `npm run db:remove-sms-whatsapp` tidies stored settings and cancels SMS/WhatsApp messages that were still queued. Older SMS/WhatsApp records stay in the history.
 
-**Automatic alerts** (absent/late, exam results) go to every guardian who receives alerts, on the school's alert channels (default `in_app, email, push`). Fee reminders use their own channel list (`/fees/reminders/settings`, which now accepts all five channels).
+**Automatic alerts** (absent/late, exam results) go to every guardian who receives alerts, on the school's alert channels (default `in_app, email, push`). Fee reminders use their own channel list (`/fees/reminders/settings`, which accepts the same three channels).
 
 ### Message templates
 Templates: `attendance.absent`, `attendance.late`, `fees.reminder.before`, `fees.reminder.due`, `fees.reminder.overdue`, `exam.results`.
 
-Placeholders are written `{{name}}`. Each template allows only its own variables, for example `student, class, date, school` for attendance. Unknown placeholders are rejected with `UNKNOWN_PLACEHOLDER`. The same text goes to every channel; SMS and WhatsApp send the body.
+Placeholders are written `{{name}}`. Each template allows only its own variables, for example `student, class, date, school` for attendance. Unknown placeholders are rejected with `UNKNOWN_PLACEHOLDER`. The same text goes to every channel.
 
 ### Announcements and notices
 - `kind`: `announcement` (delivered once) or `notice` (also on the notice board until `expiresAt`, optionally `pinned`).
@@ -828,7 +827,7 @@ Placeholders are written `{{name}}`. Each template allows only its own variables
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/communication/notifications` | `communication.send`. Query `type? (e.g. attendance.*), channel?, status? (incl. retrying), from?, to?, search? (recipient name), announcementId?, studentId?, page, limit`. `meta.byStatus` totals. Campus-restricted staff see notifications about their students and their campuses' announcements. |
-| POST | `/communication/notifications/:id/retry` | `communication.send`. Failed email/SMS/WhatsApp/push only (`NOT_RETRYABLE`). Returns the notification after the new attempt. |
+| POST | `/communication/notifications/:id/retry` | `communication.send`. Failed email or push only (`NOT_RETRYABLE`). Returns the notification after the new attempt. |
 | GET | `/communication/channels` | `{ channels[{ channel, label, available, deliveryReceipts }], alertChannels, feeReminderChannels }` |
 | PATCH | `/communication/channels` | `settings.update`. `{ alertChannels[] }` (in-app always added) |
 | GET | `/communication/templates` | Each template with `variables`, current and default wording, `customized`, and a `preview` with sample values |
@@ -840,13 +839,6 @@ Placeholders are written `{{name}}`. Each template allows only its own variables
 | POST | `/devices` | `{ token, platform: android\|web }`. Registers the FCM token for the signed-in user. A token registered by another user moves to this one. Up to 10 devices per user. |
 | DELETE | `/devices` | `{ token }`. Removes the caller's own token (on sign-out). |
 
-### Twilio delivery receipts — `POST /webhooks/twilio/status` (public)
-Twilio posts `MessageSid`, `MessageStatus` and `ErrorCode?` as form fields.
-
-- **Authentication:** `X-Twilio-Signature`, computed over `PUBLIC_API_URL` + `/api/v1/webhooks/twilio/status`. An invalid signature returns `403 INVALID_SIGNATURE`.
-- **`delivered` / `read`:** the notification becomes `delivered`.
-- **`failed` / `undelivered`:** the notification becomes `failed`.
-- **Ordering:** a status never moves backwards.
 
 ## Reports and analytics — `/reports` 🔒🏫 (plan module `reports`)
 Staff with `reports.read` only: admin, principal and accountant by default. Each overview section and each export also needs the permission for its area, and uses the same access rules as that module's own pages, such as campus limits.

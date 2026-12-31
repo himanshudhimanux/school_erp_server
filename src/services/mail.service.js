@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
-import { ProviderError } from './twilio.service.js';
+import { ProviderError } from './providerError.js';
 
 /**
  * Email delivery through Brevo's transactional email API (https://www.brevo.com) when

@@ -15,7 +15,6 @@ import { studentAccess, studentFilter, hasStaffRole, familyStudentIds } from '..
 import { STAFF_ROLE_VALUES } from '../../constants/roles.js';
 import { isCampusRestricted, canAccessCampus, assertCampusAccess } from '../../utils/campusScope.js';
 import { reminderSettings } from '../fees/reminder.service.js';
-import { env } from '../../config/env.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAudit } from '../audit/audit.service.js';
 
@@ -400,8 +399,8 @@ export async function channelOverview(tenant) {
       channel,
       label: CHANNEL_LABELS[channel],
       available,
-      // SMS/WhatsApp move to "delivered" only when the provider can call back.
-      deliveryReceipts: channel === 'sms' || channel === 'whatsapp' ? available && Boolean(env.PUBLIC_API_URL) : channel === 'in_app' ? 'read' : false,
+      // The app inbox records when it was read; email and push report only "sent".
+      deliveryReceipts: channel === 'in_app' ? 'read' : false,
     })),
     alertChannels: alerts,
     feeReminderChannels: fees.channels,

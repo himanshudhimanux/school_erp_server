@@ -31,7 +31,7 @@ import homeworkRoutes from '../modules/homework/homework.routes.js';
 import hrRoutes from '../modules/hr/hr.routes.js';
 import communicationRoutes from '../modules/communication/communication.routes.js';
 import reportRoutes from '../modules/reports/report.routes.js';
-import { deviceRoutes, twilioWebhookRoutes } from '../modules/notifications/notification.routes.js';
+import { deviceRoutes } from '../modules/notifications/notification.routes.js';
 import { tenantSummary } from '../modules/memberships/membership.service.js';
 
 const router = Router();
@@ -45,7 +45,6 @@ router.use('/auth', authRoutes);
 router.use('/platform', platformRoutes);
 // Public, signature-authenticated callbacks from payment providers.
 router.use('/webhooks', webhookRoutes);
-router.use('/webhooks/twilio', twilioWebhookRoutes);
 // Push devices belong to the signed-in user, not to a school.
 router.use('/devices', deviceRoutes);
 

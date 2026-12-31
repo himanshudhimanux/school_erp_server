@@ -48,7 +48,7 @@ const fields = {
   body: z.string().trim().min(1).max(2000),
   audience,
   campusId: objectId.nullable(),
-  channels: z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(5),
+  channels: z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(3),
   expiresAt: futureDate.nullable(),
   pinned: z.boolean(),
 };
@@ -114,7 +114,7 @@ router.post('/notifications/:id/retry', requirePermission('communication.send'),
 
 /* ------------------------------ channels & templates ------------------------------ */
 router.get('/channels', requirePermission('communication.read'), async (req, res) => ok(res, await svc.channelOverview(req.tenant)));
-router.patch('/channels', requirePermission('settings.update'), validate({ body: z.object({ alertChannels: z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(5) }).strict() }), async (req, res) =>
+router.patch('/channels', requirePermission('settings.update'), validate({ body: z.object({ alertChannels: z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(3) }).strict() }), async (req, res) =>
   ok(res, await svc.updateChannelSettings(req.tenant, req.body, auditContext(req)), { message: 'Alert channels saved' }),
 );
 

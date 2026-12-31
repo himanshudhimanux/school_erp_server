@@ -8,19 +8,19 @@ const { ObjectId } = mongoose.Schema.Types;
  *
  *  channel  in_app  stored for the recipient's portal inbox (sent on creation)
  *           email   delivered by the mail service (queued → sent | failed)
- *           sms, whatsapp  delivered through Twilio; 'delivered' only after the provider's receipt
- *           push    delivered through FCM to the recipient's registered devices
+ *           push    delivered through Firebase Cloud Messaging to the recipient's registered devices
  *           none    the recipient could not be reached (status failed, see `error`)
- *  status   pending | queued | sent | delivered (only when a provider confirms) | failed | cancelled
+ *  status   pending | queued | sent | failed | cancelled
+ *           ('delivered' is kept for records from the former SMS/WhatsApp channels.)
  *
  * `dedupeKey` is unique per school, so the same event never notifies the same person twice
  * (e.g. re-submitting attendance or refreshing a page).
  */
-export const CHANNELS = ['in_app', 'email', 'sms', 'whatsapp', 'push', 'none'];
+export const CHANNELS = ['in_app', 'email', 'push', 'none'];
 /** Channels a school or an announcement may choose. */
-export const SELECTABLE_CHANNELS = ['in_app', 'email', 'sms', 'whatsapp', 'push'];
+export const SELECTABLE_CHANNELS = ['in_app', 'email', 'push'];
 /** Channels delivered by the background queue (in_app is final on creation). */
-export const QUEUED_CHANNELS = ['email', 'sms', 'whatsapp', 'push'];
+export const QUEUED_CHANNELS = ['email', 'push'];
 export const NOTIFICATION_STATUSES = ['pending', 'queued', 'sent', 'delivered', 'failed', 'cancelled'];
 
 const notificationSchema = new mongoose.Schema(

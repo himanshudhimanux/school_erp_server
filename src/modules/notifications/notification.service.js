@@ -1,9 +1,9 @@
-import { Notification, QUEUED_CHANNELS } from './notification.model.js';
+import { Notification, QUEUED_CHANNELS, SELECTABLE_CHANNELS } from './notification.model.js';
 import { DeviceToken, MAX_DEVICES_PER_USER } from './device.model.js';
 import { Membership } from '../memberships/membership.model.js';
 import { School } from '../schools/school.model.js';
 import { sendMail } from '../../services/mail.service.js';
-import { sendTwilioMessage, ProviderError } from '../../services/twilio.service.js';
+import { ProviderError } from '../../services/providerError.js';
 import { sendPush } from '../../services/push.service.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../utils/logger.js';
@@ -18,21 +18,27 @@ export const settleBackgroundWork = () => Promise.allSettled([...inFlight]);
 
 /* ------------------------------ channels ------------------------------ */
 
-export const CHANNEL_LABELS = Object.freeze({ in_app: 'App inbox', email: 'Email', sms: 'SMS', whatsapp: 'WhatsApp', push: 'Push notification' });
+export const CHANNEL_LABELS = Object.freeze({ in_app: 'App inbox', email: 'Email', push: 'Push notification' });
+
+/**
+ * Drops channels that no longer exist (SMS and WhatsApp were removed) from a stored list, so a
+ * school's saved settings keep working before or without the clean-up script.
+ */
+export const knownChannels = (list) => (list || []).filter((c) => SELECTABLE_CHANNELS.includes(c));
 
 /** Whether the platform has a provider for each channel (independent of any school's choice). */
 export function providerStatus() {
-  return { in_app: true, email: env.emailConfigured, sms: env.smsConfigured, whatsapp: env.whatsappConfigured, push: env.pushConfigured };
+  return { in_app: true, email: env.emailConfigured, push: env.pushConfigured };
 }
 
 /**
- * SMS, WhatsApp and push can be chosen only when the server has a provider for them, so a school
- * never believes it is sending messages that cannot go out. (Email may be chosen before Brevo is set
+ * Push can be chosen only when the server has Firebase set up, so a school never believes it is
+ * sending messages that cannot go out. (Email may be chosen before Brevo is set
  * up; those messages are recorded as EMAIL_NOT_CONFIGURED.)
  */
 export function assertChannelsAvailable(channels) {
   const status = providerStatus();
-  const missing = channels.filter((c) => ['sms', 'whatsapp', 'push'].includes(c) && !status[c]);
+  const missing = channels.filter((c) => c === 'push' && !status[c]);
   if (missing.length) throw ApiError.badRequest(`${missing.map((c) => CHANNEL_LABELS[c]).join(', ')} is not set up on this server`, { code: 'CHANNEL_NOT_CONFIGURED', details: { channels: missing } });
 }
 
@@ -40,7 +46,7 @@ export function assertChannelsAvailable(channels) {
 export const DEFAULT_ALERT_CHANNELS = ['in_app', 'email', 'push'];
 export async function alertChannels(schoolId) {
   const s = await School.findById(schoolId).select('settings.notifications').lean();
-  const list = s?.settings?.notifications?.alertChannels;
+  const list = knownChannels(s?.settings?.notifications?.alertChannels);
   return [...new Set(['in_app', ...(list?.length ? list : DEFAULT_ALERT_CHANNELS)])];
 }
 
@@ -69,8 +75,6 @@ export async function buildDeliveries(schoolId, items, channels) {
     const reach = {
       in_app: Boolean(recipient.membershipId),
       email: Boolean(recipient.email),
-      sms: Boolean(recipient.phone),
-      whatsapp: Boolean(recipient.phone),
       push: Boolean(recipient.userId && pushUsers.has(String(recipient.userId))),
     };
     const usable = [...wanted].filter((c) => reach[c]);
@@ -96,7 +100,7 @@ function kickQueue(schoolId) {
 
 /**
  * Inserts notifications, silently skipping any whose dedupeKey already exists.
- * In-app notifications are final immediately; email/SMS/WhatsApp/push are queued and delivered
+ * In-app notifications are final immediately; email and push are queued and delivered
  * in the background. Returns the number inserted.
  */
 export async function queueNotifications(schoolId, docs) {
@@ -122,7 +126,7 @@ export async function queueNotifications(schoolId, docs) {
   return inserted;
 }
 
-const SHORT_CODES = new Set(['EMAIL_NOT_CONFIGURED', 'SMS_NOT_CONFIGURED', 'WHATSAPP_NOT_CONFIGURED', 'PUSH_NOT_CONFIGURED', 'NO_DEVICE', 'INVALID_PHONE', 'NO_EMAIL']);
+const SHORT_CODES = new Set(['EMAIL_NOT_CONFIGURED', 'PUSH_NOT_CONFIGURED', 'NO_DEVICE', 'NO_EMAIL']);
 const errorText = (err) => (err instanceof ProviderError ? (SHORT_CODES.has(err.code) ? err.code : `${err.code}: ${err.message}`) : String(err?.message || err)).slice(0, 300);
 
 async function deliverPush(n) {
@@ -152,10 +156,6 @@ async function deliverOne(n) {
       if (!env.emailConfigured) throw new ProviderError('Email is not configured', { code: 'EMAIL_NOT_CONFIGURED', permanent: true });
       if (!n.recipient.email) throw new ProviderError('No email address', { code: 'NO_EMAIL', permanent: true });
       return { providerMessageId: (await sendMail({ to: n.recipient.email, subject: n.title, text: n.body })).messageId };
-    case 'sms':
-    case 'whatsapp':
-      if (!n.recipient.phone) throw new ProviderError('No phone number', { code: 'INVALID_PHONE', permanent: true });
-      return sendTwilioMessage({ channel: n.channel, to: n.recipient.phone, body: n.body });
     case 'push':
       return deliverPush(n);
     default:
@@ -220,7 +220,7 @@ export function cancelUnsent(schoolId, filter) {
   return Notification.updateMany({ schoolId, ...filter, status: { $in: ['pending', 'queued'] } }, { status: 'cancelled' });
 }
 
-/** Puts a failed email/SMS/WhatsApp/push notification back in the queue. */
+/** Puts a failed email or push notification back in the queue. */
 export async function retryNotification(schoolId, id) {
   const n = await Notification.findOneAndUpdate(
     { _id: id, schoolId, status: 'failed', channel: { $in: QUEUED_CHANNELS } },
@@ -230,26 +230,10 @@ export async function retryNotification(schoolId, id) {
   if (!n) {
     const exists = await Notification.exists({ _id: id, schoolId });
     if (!exists) throw ApiError.notFound('Notification not found');
-    throw ApiError.badRequest('Only failed email, SMS, WhatsApp or push notifications can be retried', { code: 'NOT_RETRYABLE' });
+    throw ApiError.badRequest('Only failed email or push notifications can be retried', { code: 'NOT_RETRYABLE' });
   }
   await kickQueue(schoolId);
   return Notification.findOne({ _id: id, schoolId }).lean();
-}
-
-/**
- * Applies a delivery receipt from Twilio. Statuses only move forward: a late "sent" callback
- * never overwrites "delivered".
- */
-export async function applyProviderReceipt(providerMessageId, providerStatus, errorCode) {
-  const n = await Notification.findOne({ providerMessageId }).setOptions({ skipTenantCheck: true }).lean();
-  if (!n) return { matched: false };
-  const scope = { _id: n._id, schoolId: n.schoolId };
-  if (['delivered', 'read'].includes(providerStatus)) {
-    await Notification.updateOne({ ...scope, status: { $in: ['queued', 'sent'] } }, { $set: { status: 'delivered', deliveredAt: new Date() } });
-  } else if (['failed', 'undelivered'].includes(providerStatus)) {
-    await Notification.updateOne({ ...scope, status: { $in: ['queued', 'sent'] } }, { $set: { status: 'failed', error: `PROVIDER_${providerStatus.toUpperCase()}${errorCode ? `: ${errorCode}` : ''}` } });
-  }
-  return { matched: true };
 }
 
 /* ------------------------------ inbox ------------------------------ */

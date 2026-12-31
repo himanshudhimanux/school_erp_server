@@ -43,8 +43,8 @@ export const updateSchoolProfileSchema = z
   .strict()
   .refine((d) => Object.keys(d).length > 0, 'Provide at least one field to update');
 
-/** Delivery channels; SMS, WhatsApp and push must also be configured on the server (checked in the route). */
-export const channelList = z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(5).refine((a) => new Set(a).size === a.length, 'Channels must be unique');
+/** Delivery channels; push must also be configured on the server (checked in the route). */
+export const channelList = z.array(z.enum(SELECTABLE_CHANNELS)).min(1).max(3).refine((a) => new Set(a).size === a.length, 'Channels must be unique');
 
 export const updateSettingsSchema = z
   .object({

@@ -5,7 +5,7 @@ import { formatMoney } from './money.js';
 import { Student, fullName } from '../students/student.model.js';
 import { School } from '../schools/school.model.js';
 import { Notification } from '../notifications/notification.model.js';
-import { queueNotifications, buildDeliveries, providerStatus, CHANNEL_LABELS } from '../notifications/notification.service.js';
+import { queueNotifications, buildDeliveries, providerStatus, CHANNEL_LABELS, knownChannels } from '../notifications/notification.service.js';
 import { guardianRecipients } from '../notifications/recipients.js';
 import { templateRenderer } from '../notifications/templates.js';
 import { addDays, formatDateOnly } from '../../utils/dates.js';
@@ -26,7 +26,8 @@ export async function reminderSettings(schoolId) {
     beforeDays: pick('beforeDays'),
     onDueDate: pick('onDueDate'),
     afterDays: pick('afterDays'),
-    channels: pick('channels'),
+    // Saved lists may still name SMS/WhatsApp from before they were removed.
+    channels: knownChannels(pick('channels')).length ? knownChannels(pick('channels')) : DEFAULTS.channels,
     sendHour: pick('sendHour'),
     schoolName: s?.name || '',
     currency: s?.currency || 'INR',

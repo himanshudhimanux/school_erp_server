@@ -4,7 +4,7 @@ import { tenantPlugin } from '../../plugins/tenant.plugin.js';
 /**
  * Message templates for automatic notifications. Each school may override the wording of any
  * template; placeholders are written {{name}} and only the variables listed for the template
- * may be used. The same text goes to every channel (SMS/WhatsApp use the body).
+ * may be used. The same text goes to every channel (email, push and the app inbox).
  */
 export const TEMPLATE_CATALOG = Object.freeze({
   'attendance.absent': {

@@ -6,3 +6,7 @@ logs/
 coverage/
 *.log
 load-results/
+
+# Firebase / Google service-account keys (secrets: never commit)
+*firebase-adminsdk*.json
+service-account*.json
